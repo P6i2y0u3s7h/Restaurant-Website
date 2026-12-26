@@ -1,0 +1,262 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --bg-obsidian: #0e0d0b;
+    --bg-soft: #141310;
+    --gold: #e4c590;
+    --gold-light: #f0d9ae;
+    --cream: #f5efe6;
+  }
+
+  html {
+    background-color: #0e0d0b;
+    color: #ffffff;
+    font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+    scroll-behavior: smooth;
+    overflow-x: clip;
+  }
+
+  body {
+    background-color: #0e0d0b;
+    overflow-x: clip;
+    min-height: 100vh;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-serif {
+    font-family: 'Forum', Georgia, serif;
+  }
+
+  /* Custom refined scrollbar */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #090807;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: rgba(228, 197, 144, 0.35);
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #e4c590;
+  }
+
+  /* Dark native date/time picker icons */
+  input[type='date']::-webkit-calendar-picker-indicator {
+    filter: invert(0.84) sepia(0.28) saturate(0.8) hue-rotate(3deg);
+    cursor: pointer;
+    opacity: 0.85;
+  }
+}
+
+@layer components {
+  .container-luxury {
+    @apply mx-auto w-full max-w-[1320px] px-5 sm:px-8 lg:px-12;
+  }
+
+  .section-subtitle {
+    @apply text-gold font-sans text-[11px] sm:text-xs font-semibold uppercase tracking-[0.32em];
+  }
+
+  .section-title {
+    @apply font-serif text-[2.4rem] sm:text-[3.25rem] lg:text-[4rem] leading-[1.08] tracking-[0.02em] text-cream;
+  }
+
+  /* Signature dual-layer luxury button inspired by fine-dining brass crests */
+  .btn-luxury {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.625rem;
+    overflow: hidden;
+    border: 1px solid #e4c590;
+    padding: 0.95rem 2.2rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.24em;
+    text-transform: uppercase;
+    color: #e4c590;
+    background: transparent;
+    transition: color 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    z-index: 1;
+    cursor: pointer;
+  }
+
+  .btn-luxury::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: #e4c590;
+    transform: translateY(102%);
+    transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    z-index: -1;
+  }
+
+  .btn-luxury:hover::before,
+  .btn-luxury:focus-visible::before {
+    transform: translateY(0%);
+  }
+
+  .btn-luxury:hover,
+  .btn-luxury:focus-visible {
+    color: #0e0d0b;
+    outline: none;
+  }
+
+  .btn-luxury-solid {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.625rem;
+    overflow: hidden;
+    border: 1px solid #e4c590;
+    padding: 0.95rem 2.2rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.24em;
+    text-transform: uppercase;
+    color: #0e0d0b;
+    background: #e4c590;
+    transition: color 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    z-index: 1;
+    cursor: pointer;
+  }
+
+  .btn-luxury-solid::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: #0e0d0b;
+    transform: translateY(102%);
+    transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    z-index: -1;
+  }
+
+  .btn-luxury-solid:hover::before,
+  .btn-luxury-solid:focus-visible::before {
+    transform: translateY(0%);
+  }
+
+  .btn-luxury-solid:hover,
+  .btn-luxury-solid:focus-visible {
+    color: #e4c590;
+    outline: none;
+  }
+
+  /* Subtle animated gold underline link */
+  .link-underline {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding-bottom: 0.35rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    color: #e4c590;
+  }
+
+  .link-underline::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 1px;
+    background: #e4c590;
+    transform: scaleX(0.35);
+    transform-origin: center;
+    opacity: 0.65;
+    transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.4s ease;
+  }
+
+  .link-underline:hover::after,
+  .group:hover .link-underline::after {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+
+  /* Gold diagonal lattice background pattern reminiscent of classic luxury menus */
+  .pattern-gold {
+    background-image: linear-gradient(
+        45deg,
+        rgba(228, 197, 144, 0.14) 25%,
+        transparent 25%
+      ),
+      linear-gradient(-45deg, rgba(228, 197, 144, 0.14) 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, rgba(228, 197, 144, 0.14) 75%),
+      linear-gradient(-45deg, transparent 75%, rgba(228, 197, 144, 0.14) 75%);
+    background-size: 28px 28px;
+    background-position: 0 0, 0 14px, 14px -14px, -14px 0;
+  }
+
+  .pattern-lines {
+    background-image: repeating-linear-gradient(
+      90deg,
+      rgba(228, 197, 144, 0.08) 0px,
+      rgba(228, 197, 144, 0.08) 1px,
+      transparent 1px,
+      transparent 18px
+    );
+  }
+
+  .input-luxury {
+    @apply w-full bg-[#191814] border border-white/10 text-cream placeholder:text-silver/65 px-4 py-3.5 text-sm font-sans outline-none transition-all duration-300 focus:border-gold focus:bg-[#1E1C17];
+  }
+
+  .skeleton-shimmer {
+    background: linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.04) 25%,
+      rgba(228, 197, 144, 0.1) 50%,
+      rgba(255, 255, 255, 0.04) 75%
+    );
+    background-size: 200% 100%;
+    animation: shimmer 1.8s infinite;
+  }
+
+  .google-map-dark {
+    filter: grayscale(92%) invert(92%) contrast(90%) brightness(86%) sepia(14%)
+      hue-rotate(3deg);
+  }
+}
+
+/* Smooth Ken Burns animation for active hero slide */
+@keyframes kenBurns {
+  0% {
+    transform: scale(1);
+  }
+  100% {
+    transform: scale(1.1);
+  }
+}
+
+.animate-ken-burns {
+  animation: kenBurns 7.5s ease-out forwards;
+}
+
+/* Respect reduced motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  .animate-ken-burns,
+  .animate-spin-slow,
+  .animate-float-slow,
+  .skeleton-shimmer {
+    animation: none !important;
+  }
+}
