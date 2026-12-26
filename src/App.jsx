@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { MotionConfig, motion, AnimatePresence } from 'framer-motion';
 import { ToastProvider } from './components/ui/ToastProvider';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import { CartProvider } from './context/CartContext';
 import { CartDrawer } from './components/order/CartDrawer';
 import { CheckoutPage } from './components/order/CheckoutPage';
 import { OrderTrackingPage } from './components/order/OrderTrackingPage';
+import { AuthPage } from './components/auth/AuthPage';
+import { ProfilePage } from './components/account/ProfilePage';
 import { Navbar } from './components/layout/Navbar';
 import { Footer } from './components/layout/Footer';
 import { Hero } from './components/sections/Hero';
@@ -26,6 +29,12 @@ import { Logo } from './components/ui/Logo';
 function parseRoute() {
   const hash = window.location.hash || '';
   const path = window.location.pathname || '';
+  if (hash.startsWith('#/login') || path === '/login') {
+    return { page: 'login', param: '' };
+  }
+  if (hash.startsWith('#/profile') || path === '/profile') {
+    return { page: 'profile', param: '' };
+  }
   if (hash.startsWith('#/admin') || path === '/admin') {
     return { page: 'admin', param: '' };
   }
@@ -39,7 +48,8 @@ function parseRoute() {
   return { page: 'home', param: '' };
 }
 
-export default function App() {
+function AppShell() {
+  const { isAuthenticated, loading: authLoading } = useAuth();
   const [route, setRoute] = useState(parseRoute);
   const [preloaderDone, setPreloaderDone] = useState(false);
 
@@ -87,8 +97,12 @@ export default function App() {
     };
   }, []);
 
-  const navigateTo = (page, param = '') => {
-    if (page === 'admin') {
+  const navigateTo = useCallback((page, param = '') => {
+    if (page === 'login') {
+      window.location.hash = '#/login';
+    } else if (page === 'profile') {
+      window.location.hash = '#/profile';
+    } else if (page === 'admin') {
       window.location.hash = '#/admin';
     } else if (page === 'checkout') {
       window.location.hash = '#/checkout';
@@ -103,7 +117,26 @@ export default function App() {
     }
     setRoute({ page, param });
     window.scrollTo({ top: 0, behavior: 'instant' });
-  };
+  }, []);
+
+  // Protect #/profile for signed-in users only
+  useEffect(() => {
+    if (!authLoading && route.page === 'profile' && !isAuthenticated) {
+      navigateTo('login');
+    }
+  }, [authLoading, route.page, isAuthenticated, navigateTo]);
+
+  // Unified post-login redirect based purely on DB role
+  const handleAuthenticated = useCallback(
+    (userRole) => {
+      if (userRole === 'admin') {
+        navigateTo('admin');
+      } else {
+        navigateTo('home');
+      }
+    },
+    [navigateTo]
+  );
 
   const scrollToSection = (id) => {
     const el = document.getElementById(id);
@@ -144,111 +177,134 @@ export default function App() {
   }, [menuItems]);
 
   return (
+    <>
+      <AnimatePresence>
+        {!preloaderDone && (
+          <motion.div
+            key="preloader"
+            initial={{ opacity: 1 }}
+            exit={{ opacity: 0, transition: { duration: 0.5, ease: 'easeInOut' } }}
+            className="fixed inset-0 z-[200] flex flex-col items-center justify-center bg-obsidian-deep"
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.4 }}
+              className="flex flex-col items-center gap-6"
+            >
+              <Logo />
+              <div className="h-[1px] w-36 overflow-hidden bg-gold/20">
+                <motion.div
+                  initial={{ x: '-100%' }}
+                  animate={{ x: '100%' }}
+                  transition={{ duration: 0.8, ease: 'easeInOut' }}
+                  className="h-full w-full bg-gold"
+                />
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {route.page === 'login' ? (
+        <AuthPage
+          onBackHome={() => navigateTo('home')}
+          onAuthenticated={handleAuthenticated}
+        />
+      ) : route.page === 'profile' ? (
+        <ProfilePage
+          onBackHome={() => navigateTo('home')}
+          onTrackOrder={(orderNo) => navigateTo('track', orderNo)}
+          onCheckout={() => navigateTo('checkout')}
+          onOpenAdmin={() => navigateTo('admin')}
+        />
+      ) : route.page === 'admin' ? (
+        <AdminPortal
+          onBackHome={() => navigateTo('home')}
+          onRedirectLogin={() => navigateTo('login')}
+          onDataChanged={loadCatalog}
+        />
+      ) : route.page === 'checkout' ? (
+        <CheckoutPage
+          onBackHome={() => navigateTo('home')}
+          onTrackOrder={(orderNo) => navigateTo('track', orderNo)}
+        />
+      ) : route.page === 'track' ? (
+        <OrderTrackingPage
+          initialOrderNumber={route.param}
+          onBackHome={() => navigateTo('home')}
+        />
+      ) : (
+        <div className="min-h-screen bg-obsidian text-white">
+          <Navbar
+            onNavigateLogin={() => navigateTo('login')}
+            onNavigateProfile={() => navigateTo('profile')}
+            onNavigateAdmin={() => navigateTo('admin')}
+            onNavigateTrack={() => navigateTo('track')}
+          />
+
+          <main>
+            <Hero
+              onExploreMenu={() => scrollToSection('menu')}
+              onBookTable={() => scrollToSection('reservation')}
+            />
+            <Services onSelectCategory={handleSelectServiceCategory} />
+            <About onBookTable={() => scrollToSection('reservation')} />
+            <SpecialDish
+              dish={featuredDish}
+              onViewMenu={() => {
+                setActiveCollection('');
+                setActiveCategory('All');
+                scrollToSection('menu');
+              }}
+              onReserveDish={handleReserveDish}
+            />
+            <SeasonalOffersSection onSelectCollection={handleSelectCollection} />
+            <MenuSection
+              items={menuItems}
+              categories={categories}
+              loading={menuLoading}
+              error={menuError}
+              onRetry={loadCatalog}
+              activeCategory={activeCategory}
+              onCategoryChange={setActiveCategory}
+              activeCollection={activeCollection}
+              onCollectionChange={setActiveCollection}
+              onReserveDish={handleReserveDish}
+            />
+            <OurChefs />
+            <Testimonials />
+            <Reservation
+              prefillNote={reservationPrefill}
+              onClearPrefill={() => setReservationPrefill('')}
+            />
+            <WhyChooseUs />
+            <EventsOffers onReserveEvent={handleReserveEvent} />
+          </main>
+
+          <Footer
+            onNavigateAccount={() =>
+              navigateTo(isAuthenticated ? 'profile' : 'login')
+            }
+            onNavigateTrack={() => navigateTo('track')}
+          />
+        </div>
+      )}
+
+      <CartDrawer onProceedCheckout={() => navigateTo('checkout')} />
+    </>
+  );
+}
+
+export default function App() {
+  return (
     <MotionConfig reducedMotion="user">
       <ToastProvider>
-        <CartProvider>
-          {/* Brief Luxury Preloader Curtain */}
-          <AnimatePresence>
-            {!preloaderDone && (
-              <motion.div
-                key="preloader"
-                initial={{ opacity: 1 }}
-                exit={{ opacity: 0, transition: { duration: 0.5, ease: 'easeInOut' } }}
-                className="fixed inset-0 z-[200] flex flex-col items-center justify-center bg-obsidian-deep"
-              >
-                <motion.div
-                  initial={{ opacity: 0, y: 12 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.4 }}
-                  className="flex flex-col items-center gap-6"
-                >
-                  <Logo />
-                  <div className="h-[1px] w-36 overflow-hidden bg-gold/20">
-                    <motion.div
-                      initial={{ x: '-100%' }}
-                      animate={{ x: '100%' }}
-                      transition={{ duration: 0.8, ease: 'easeInOut' }}
-                      className="h-full w-full bg-gold"
-                    />
-                  </div>
-                </motion.div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {route.page === 'admin' ? (
-            <AdminPortal
-              onBackHome={() => navigateTo('home')}
-              onDataChanged={loadCatalog}
-            />
-          ) : route.page === 'checkout' ? (
-            <CheckoutPage
-              onBackHome={() => navigateTo('home')}
-              onTrackOrder={(orderNo) => navigateTo('track', orderNo)}
-            />
-          ) : route.page === 'track' ? (
-            <OrderTrackingPage
-              initialOrderNumber={route.param}
-              onBackHome={() => navigateTo('home')}
-            />
-          ) : (
-            <div className="min-h-screen bg-obsidian text-white">
-              <Navbar
-                onNavigateAdmin={() => navigateTo('admin')}
-                onNavigateTrack={() => navigateTo('track')}
-              />
-
-              <main>
-                <Hero
-                  onExploreMenu={() => scrollToSection('menu')}
-                  onBookTable={() => scrollToSection('reservation')}
-                />
-                <Services onSelectCategory={handleSelectServiceCategory} />
-                <About onBookTable={() => scrollToSection('reservation')} />
-                <SpecialDish
-                  dish={featuredDish}
-                  onViewMenu={() => {
-                    setActiveCollection('');
-                    setActiveCategory('All');
-                    scrollToSection('menu');
-                  }}
-                  onReserveDish={handleReserveDish}
-                />
-                <SeasonalOffersSection
-                  onSelectCollection={handleSelectCollection}
-                />
-                <MenuSection
-                  items={menuItems}
-                  categories={categories}
-                  loading={menuLoading}
-                  error={menuError}
-                  onRetry={loadCatalog}
-                  activeCategory={activeCategory}
-                  onCategoryChange={setActiveCategory}
-                  activeCollection={activeCollection}
-                  onCollectionChange={setActiveCollection}
-                  onReserveDish={handleReserveDish}
-                />
-                <OurChefs />
-                <Testimonials />
-                <Reservation
-                  prefillNote={reservationPrefill}
-                  onClearPrefill={() => setReservationPrefill('')}
-                />
-                <WhyChooseUs />
-                <EventsOffers onReserveEvent={handleReserveEvent} />
-              </main>
-
-              <Footer
-                onNavigateAdmin={() => navigateTo('admin')}
-                onNavigateTrack={() => navigateTo('track')}
-              />
-            </div>
-          )}
-
-          {/* Persistent Sliding Cart Sidebar */}
-          <CartDrawer onProceedCheckout={() => navigateTo('checkout')} />
-        </CartProvider>
+        <AuthProvider>
+          <CartProvider>
+            <AppShell />
+          </CartProvider>
+        </AuthProvider>
       </ToastProvider>
     </MotionConfig>
   );

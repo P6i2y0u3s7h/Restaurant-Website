@@ -24,7 +24,7 @@ const SOCIAL_ICONS = {
   'Google Maps': MapPin,
 };
 
-export function Footer({ onNavigateAdmin, onNavigateTrack }) {
+export function Footer({ onNavigateAccount, onNavigateTrack }) {
   const [email, setEmail] = useState('');
   const [status, setStatus] = useState({ state: 'idle', message: '' });
   const [showTopBtn, setShowTopBtn] = useState(false);
@@ -121,10 +121,10 @@ export function Footer({ onNavigateAdmin, onNavigateTrack }) {
               <li>
                 <button
                   type="button"
-                  onClick={onNavigateAdmin}
+                  onClick={onNavigateAccount}
                   className="text-xs font-semibold uppercase tracking-[0.22em] text-gold/80 transition-colors hover:text-gold-light"
                 >
-                  Admin Portal
+                  My Account
                 </button>
               </li>
             </ul>

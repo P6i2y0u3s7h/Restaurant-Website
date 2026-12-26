@@ -7,15 +7,19 @@ import {
   Mail,
   Menu,
   X,
-  Lock,
+  User,
   ArrowUpRight,
   ShoppingBag,
   Package,
+  LogOut,
+  LayoutDashboard,
 } from 'lucide-react';
 import { Logo } from '../ui/Logo';
 import { DiamondDivider } from '../ui/Ornament';
 import { RESTAURANT_INFO } from '../../data/restaurantData';
 import { useCart } from '../../context/CartContext';
+import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../ui/ToastProvider';
 
 const NAV_LINKS = [
   { label: 'Home', href: '#home', id: 'home' },
@@ -25,12 +29,21 @@ const NAV_LINKS = [
   { label: 'Contact', href: '#contact', id: 'contact' },
 ];
 
-export function Navbar({ onNavigateAdmin, onNavigateTrack }) {
+export function Navbar({
+  onNavigateLogin,
+  onNavigateProfile,
+  onNavigateAdmin,
+  onNavigateTrack,
+}) {
   const { itemCount, openCart } = useCart();
+  const { isAuthenticated, isAdmin, profile, signOut } = useAuth();
+  const { showToast } = useToast();
+
   const [isScrolled, setIsScrolled] = useState(false);
   const [isHidden, setIsHidden] = useState(false);
   const [activeSection, setActiveSection] = useState('home');
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
 
   useEffect(() => {
     let lastY = window.scrollY;
@@ -39,6 +52,7 @@ export function Navbar({ onNavigateAdmin, onNavigateTrack }) {
       setIsScrolled(currentY > 48);
       if (currentY > 240 && currentY > lastY && !mobileOpen) {
         setIsHidden(true);
+        setAccountMenuOpen(false);
       } else {
         setIsHidden(false);
       }
@@ -75,9 +89,22 @@ export function Navbar({ onNavigateAdmin, onNavigateTrack }) {
 
   const scrollTo = (id) => {
     setMobileOpen(false);
+    setAccountMenuOpen(false);
     const el = document.getElementById(id);
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
+
+  const handleLogout = async () => {
+    setAccountMenuOpen(false);
+    setMobileOpen(false);
+    await signOut();
+    showToast('Signed out successfully.', 'info');
+  };
+
+  const firstName =
+    profile?.full_name?.trim().split(/\s+/)[0] ||
+    profile?.email?.split('@')[0] ||
+    'Account';
 
   return (
     <>
@@ -90,7 +117,7 @@ export function Navbar({ onNavigateAdmin, onNavigateTrack }) {
             : 'bg-gradient-to-b from-obsidian/85 via-obsidian/45 to-transparent'
         }`}
       >
-        {/* Top utility bar — desktop */}
+        {/* Top utility bar — NO separate admin button; unified Login link only */}
         <div
           className={`hidden lg:block border-b border-white/10 transition-all duration-500 overflow-hidden ${
             isScrolled ? 'max-h-0 opacity-0 border-b-0' : 'max-h-14 opacity-100'
@@ -124,15 +151,6 @@ export function Navbar({ onNavigateAdmin, onNavigateTrack }) {
                 <Mail className="h-3.5 w-3.5 text-gold" />
                 {RESTAURANT_INFO.email}
               </a>
-              <span className="h-2 w-2 rotate-45 border border-gold/60" aria-hidden="true" />
-              <button
-                type="button"
-                onClick={onNavigateAdmin}
-                className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[0.2em] text-gold/85 transition-colors hover:text-gold-light"
-              >
-                <Lock className="h-3 w-3" />
-                Admin
-              </button>
             </div>
           </div>
         </div>
@@ -175,7 +193,7 @@ export function Navbar({ onNavigateAdmin, onNavigateTrack }) {
             })}
           </nav>
 
-          {/* Actions: Track Order + Cart Bag + Book a Table + Mobile Menu */}
+          {/* Actions: Track + Cart + Unified Sign In / Account + Book a Table */}
           <div className="flex items-center gap-2.5 sm:gap-3">
             <button
               type="button"
@@ -206,6 +224,72 @@ export function Navbar({ onNavigateAdmin, onNavigateTrack }) {
                 </motion.span>
               )}
             </button>
+
+            {/* Unified Login / Account Menu */}
+            {isAuthenticated ? (
+              <div className="relative hidden sm:block">
+                <button
+                  type="button"
+                  onClick={() => setAccountMenuOpen((o) => !o)}
+                  className="inline-flex h-10 items-center gap-2 border border-gold/35 bg-obsidian/60 px-3 text-[10.5px] font-semibold uppercase tracking-[0.16em] text-gold hover:border-gold"
+                >
+                  <User className="h-3.5 w-3.5" />
+                  <span className="max-w-[92px] truncate">{firstName}</span>
+                </button>
+                <AnimatePresence>
+                  {accountMenuOpen && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: 6 }}
+                      className="absolute right-0 mt-2 w-48 border border-gold/30 bg-obsidian-soft shadow-2xl py-1 z-50"
+                    >
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAccountMenuOpen(false);
+                            onNavigateAdmin();
+                          }}
+                          className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-xs uppercase tracking-wider text-gold hover:bg-gold/10"
+                        >
+                          <LayoutDashboard className="h-3.5 w-3.5" />
+                          Dashboard
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          onNavigateProfile();
+                        }}
+                        className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-xs uppercase tracking-wider text-cream hover:bg-white/5 hover:text-gold"
+                      >
+                        <User className="h-3.5 w-3.5 text-gold" />
+                        My Account
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleLogout}
+                        className="flex w-full items-center gap-2.5 border-t border-white/10 px-4 py-2.5 text-left text-xs uppercase tracking-wider text-red-200 hover:bg-red-500/15"
+                      >
+                        <LogOut className="h-3.5 w-3.5" />
+                        Sign Out
+                      </button>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={onNavigateLogin}
+                className="hidden sm:inline-flex h-10 items-center gap-1.5 border border-gold/35 bg-obsidian/60 px-3.5 text-[10.5px] font-semibold uppercase tracking-[0.18em] text-gold transition-colors hover:bg-gold hover:text-obsidian"
+              >
+                <User className="h-3.5 w-3.5" />
+                Sign In
+              </button>
+            )}
 
             <button
               type="button"
@@ -301,20 +385,65 @@ export function Navbar({ onNavigateAdmin, onNavigateTrack }) {
                     </span>
                     <ArrowUpRight className="h-3.5 w-3.5 opacity-60" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileOpen(false);
-                      onNavigateAdmin();
-                    }}
-                    className="flex items-center justify-between py-4 text-xs font-semibold uppercase tracking-[0.25em] text-gold/90 hover:text-gold"
-                  >
-                    <span className="flex items-center gap-3">
-                      <Lock className="h-3.5 w-3.5" />
-                      Admin Portal
-                    </span>
-                    <ArrowUpRight className="h-3.5 w-3.5 opacity-60" />
-                  </button>
+                  {isAuthenticated ? (
+                    <>
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobileOpen(false);
+                            onNavigateAdmin();
+                          }}
+                          className="flex items-center justify-between py-4 text-xs font-semibold uppercase tracking-[0.25em] text-gold"
+                        >
+                          <span className="flex items-center gap-3">
+                            <LayoutDashboard className="h-3.5 w-3.5" />
+                            Dashboard
+                          </span>
+                          <ArrowUpRight className="h-3.5 w-3.5 opacity-60" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileOpen(false);
+                          onNavigateProfile();
+                        }}
+                        className="flex items-center justify-between py-4 text-xs font-semibold uppercase tracking-[0.25em] text-cream hover:text-gold"
+                      >
+                        <span className="flex items-center gap-3">
+                          <User className="h-3.5 w-3.5 text-gold" />
+                          My Account
+                        </span>
+                        <ArrowUpRight className="h-3.5 w-3.5 opacity-60" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleLogout}
+                        className="flex items-center justify-between py-4 text-xs font-semibold uppercase tracking-[0.25em] text-red-200"
+                      >
+                        <span className="flex items-center gap-3">
+                          <LogOut className="h-3.5 w-3.5" />
+                          Sign Out
+                        </span>
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileOpen(false);
+                        onNavigateLogin();
+                      }}
+                      className="flex items-center justify-between py-4 text-xs font-semibold uppercase tracking-[0.25em] text-gold"
+                    >
+                      <span className="flex items-center gap-3">
+                        <User className="h-3.5 w-3.5" />
+                        Sign In / Register
+                      </span>
+                      <ArrowUpRight className="h-3.5 w-3.5 opacity-60" />
+                    </button>
+                  )}
                 </nav>
 
                 <button

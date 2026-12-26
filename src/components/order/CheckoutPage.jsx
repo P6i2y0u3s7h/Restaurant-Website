@@ -15,6 +15,7 @@ import {
   Package,
 } from 'lucide-react';
 import { useCart } from '../../context/CartContext';
+import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../ui/ToastProvider';
 import { formatPrice } from '../../lib/format';
 import {
@@ -61,11 +62,12 @@ export function CheckoutPage({ onBackHome, onTrackOrder }) {
     removeCoupon,
   } = useCart();
   const { showToast } = useToast();
+  const { user, profile } = useAuth();
 
   const [form, setForm] = useState({
-    name: '',
-    phone: '',
-    email: '',
+    name: profile?.full_name || '',
+    phone: profile?.phone || '',
+    email: profile?.email || '',
     address: '',
     city: '',
     pincode: '',
@@ -219,6 +221,7 @@ export function CheckoutPage({ onBackHome, onTrackOrder }) {
       }
 
       const saved = await saveDemoOrder({
+        user_id: user?.id || null,
         customer_name: form.name.trim(),
         customer_email: form.email.trim().toLowerCase(),
         customer_phone: form.phone.trim(),

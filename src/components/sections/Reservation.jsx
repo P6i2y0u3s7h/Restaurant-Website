@@ -21,6 +21,7 @@ import {
   SEATING_OPTIONS,
 } from '../../data/restaurantData';
 import { createReservation } from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../ui/ToastProvider';
 import { DiamondDivider } from '../ui/Ornament';
 import { ScrollReveal } from '../ui/ScrollReveal';
@@ -57,6 +58,7 @@ function buildWhatsAppUrl(data, refCode = '') {
 }
 
 export function Reservation({ prefillNote = '', onClearPrefill }) {
+  const { user, profile } = useAuth();
   const { showToast } = useToast();
   const [form, setForm] = useState({
     name: '',
@@ -68,6 +70,17 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
     seating: 'Main Dining',
     specialRequests: '',
   });
+
+  useEffect(() => {
+    if (profile) {
+      setForm((prev) => ({
+        ...prev,
+        name: prev.name || profile.full_name || '',
+        phone: prev.phone || profile.phone || '',
+        email: prev.email || profile.email || '',
+      }));
+    }
+  }, [profile]);
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
@@ -123,7 +136,11 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
 
     setSubmitting(true);
     try {
-      const saved = await createReservation({ ...form, bookingChannel: 'web' });
+      const saved = await createReservation({
+        ...form,
+        userId: user?.id || null,
+        bookingChannel: 'web',
+      });
       setConfirmation(saved);
       showToast(`Reservation ${saved.confirmation_code} saved!`);
     } catch (err) {
@@ -144,6 +161,7 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
     try {
       const saved = await createReservation({
         ...form,
+        userId: user?.id || null,
         email: form.email.trim() || 'whatsapp-guest@aureliadining.com',
         bookingChannel: 'whatsapp',
       });

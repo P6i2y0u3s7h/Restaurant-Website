@@ -1,5 +1,5 @@
 -- =============================================================================
--- Aurelia Restaurant — Complete Supabase Schema, RLS Policies & Storage Setup
+-- Aurelia Restaurant — Complete Supabase Schema, RBAC Profiles & Strict RLS
 -- Safe to re-run (idempotent) in Supabase Dashboard -> SQL Editor.
 -- =============================================================================
 
@@ -17,7 +17,97 @@ end;
 $$;
 
 -- -----------------------------------------------------------------------------
--- 1. CATEGORIES TABLE
+-- 1. PROFILES TABLE (Secure Role-Based Access Control)
+--    Roles: 'customer' (default on every signup) | 'admin' (DB-only assignment)
+-- -----------------------------------------------------------------------------
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  email text not null unique,
+  full_name text not null default '',
+  phone text default '',
+  role text not null default 'customer' check (role in ('customer', 'admin')),
+  avatar_url text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+drop trigger if exists trg_profiles_updated_at on public.profiles;
+create trigger trg_profiles_updated_at
+  before update on public.profiles
+  for each row execute function public.set_updated_at();
+
+-- Helper function: checks if the current authenticated user has role = 'admin'
+-- SECURITY DEFINER avoids infinite recursion inside RLS policies on profiles.
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid()
+      and role = 'admin'
+  );
+$$;
+
+-- Auto-create customer profile on every new auth.users signup.
+-- Always hardcodes role = 'customer' regardless of any client-supplied metadata.
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  insert into public.profiles (id, email, full_name, phone, role, avatar_url)
+  values (
+    new.id,
+    lower(new.email),
+    coalesce(new.raw_user_meta_data ->> 'full_name', new.raw_user_meta_data ->> 'name', ''),
+    coalesce(new.raw_user_meta_data ->> 'phone', ''),
+    'customer',
+    coalesce(new.raw_user_meta_data ->> 'avatar_url', null)
+  )
+  on conflict (id) do update
+    set email = excluded.email,
+        avatar_url = coalesce(excluded.avatar_url, public.profiles.avatar_url);
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+-- Prevent any client/customer from escalating their own role to 'admin'
+create or replace function public.prevent_role_escalation()
+returns trigger
+language plpgsql
+as $$
+begin
+  if new.role is distinct from old.role then
+    -- Only SQL Editor / service_role (no auth.uid()) or an existing admin may alter roles
+    if auth.uid() is not null and not public.is_admin() then
+      raise exception 'Forbidden: users cannot modify their own role.';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_prevent_role_escalation on public.profiles;
+create trigger trg_prevent_role_escalation
+  before update on public.profiles
+  for each row execute function public.prevent_role_escalation();
+
+-- NOTE: To promote your own account to admin, run this in Supabase SQL Editor:
+--   update public.profiles set role = 'admin' where email = 'you@example.com';
+
+-- -----------------------------------------------------------------------------
+-- 2. CATEGORIES TABLE
 -- -----------------------------------------------------------------------------
 create table if not exists public.categories (
   id uuid primary key default gen_random_uuid(),
@@ -30,7 +120,7 @@ create table if not exists public.categories (
 );
 
 -- -----------------------------------------------------------------------------
--- 2. MENU ITEMS TABLE
+-- 3. MENU ITEMS TABLE
 -- -----------------------------------------------------------------------------
 create table if not exists public.menu_items (
   id uuid primary key default gen_random_uuid(),
@@ -58,7 +148,6 @@ create table if not exists public.menu_items (
   updated_at timestamptz not null default now()
 );
 
--- Idempotent upgrades if upgrading an existing v1 menu_items table
 alter table public.menu_items drop constraint if exists menu_items_category_check;
 alter table public.menu_items add column if not exists rating numeric(2,1) not null default 4.8;
 alter table public.menu_items add column if not exists review_count integer not null default 0;
@@ -96,7 +185,7 @@ create trigger trg_single_featured_dish
   execute function public.ensure_single_featured_dish();
 
 -- -----------------------------------------------------------------------------
--- 3. DISCOUNT COUPONS TABLE
+-- 4. DISCOUNT COUPONS TABLE
 -- -----------------------------------------------------------------------------
 create table if not exists public.coupons (
   id uuid primary key default gen_random_uuid(),
@@ -120,10 +209,11 @@ create trigger trg_coupons_updated_at
   for each row execute function public.set_updated_at();
 
 -- -----------------------------------------------------------------------------
--- 4. ORDERS TABLE (Online Ordering + Razorpay + Live Tracking)
+-- 5. ORDERS TABLE (Linked optionally to auth.users for Customer Order History)
 -- -----------------------------------------------------------------------------
 create table if not exists public.orders (
   id uuid primary key default gen_random_uuid(),
+  user_id uuid references auth.users(id) on delete set null,
   order_number text not null unique,
   customer_name text not null,
   customer_email text not null,
@@ -152,7 +242,10 @@ create table if not exists public.orders (
   updated_at timestamptz not null default now()
 );
 
+alter table public.orders add column if not exists user_id uuid references auth.users(id) on delete set null;
+
 create index if not exists idx_orders_number on public.orders(order_number);
+create index if not exists idx_orders_user_id on public.orders(user_id);
 create index if not exists idx_orders_status on public.orders(status);
 create index if not exists idx_orders_created_at on public.orders(created_at desc);
 
@@ -162,10 +255,11 @@ create trigger trg_orders_updated_at
   for each row execute function public.set_updated_at();
 
 -- -----------------------------------------------------------------------------
--- 5. RESERVATIONS TABLE
+-- 6. RESERVATIONS TABLE (Linked optionally to auth.users)
 -- -----------------------------------------------------------------------------
 create table if not exists public.reservations (
   id uuid primary key default gen_random_uuid(),
+  user_id uuid references auth.users(id) on delete set null,
   confirmation_code text not null unique,
   name text not null,
   phone text not null,
@@ -182,9 +276,11 @@ create table if not exists public.reservations (
   updated_at timestamptz not null default now()
 );
 
+alter table public.reservations add column if not exists user_id uuid references auth.users(id) on delete set null;
 alter table public.reservations add column if not exists booking_channel text not null default 'web';
 alter table public.reservations add column if not exists email_sent boolean not null default false;
 
+create index if not exists idx_reservations_user_id on public.reservations(user_id);
 create index if not exists idx_reservations_date on public.reservations(reservation_date desc);
 create index if not exists idx_reservations_status on public.reservations(status);
 
@@ -194,7 +290,7 @@ create trigger trg_reservations_updated_at
   for each row execute function public.set_updated_at();
 
 -- -----------------------------------------------------------------------------
--- 6. NEWSLETTER SUBSCRIBERS TABLE
+-- 7. NEWSLETTER SUBSCRIBERS TABLE
 -- -----------------------------------------------------------------------------
 create table if not exists public.newsletter_subscribers (
   id uuid primary key default gen_random_uuid(),
@@ -203,8 +299,9 @@ create table if not exists public.newsletter_subscribers (
 );
 
 -- -----------------------------------------------------------------------------
--- 7. ROW LEVEL SECURITY (RLS) POLICIES
+-- 8. STRICT ROLE-BASED ROW LEVEL SECURITY (RLS)
 -- -----------------------------------------------------------------------------
+alter table public.profiles enable row level security;
 alter table public.categories enable row level security;
 alter table public.menu_items enable row level security;
 alter table public.coupons enable row level security;
@@ -212,93 +309,121 @@ alter table public.orders enable row level security;
 alter table public.reservations enable row level security;
 alter table public.newsletter_subscribers enable row level security;
 
--- Categories
+-- Profiles: users read/update only their own row (role escalation blocked by trigger); admins read all
+drop policy if exists "Users can view own profile" on public.profiles;
+create policy "Users can view own profile"
+  on public.profiles for select
+  using (auth.uid() = id or public.is_admin());
+
+drop policy if exists "Users can update own profile" on public.profiles;
+create policy "Users can update own profile"
+  on public.profiles for update
+  using (auth.uid() = id or public.is_admin())
+  with check (auth.uid() = id or public.is_admin());
+
+-- Categories: public reads active; ONLY admins mutate
 drop policy if exists "Public can view active categories" on public.categories;
 create policy "Public can view active categories"
   on public.categories for select
-  using (is_active = true or auth.role() = 'authenticated');
+  using (is_active = true or public.is_admin());
 
 drop policy if exists "Admins manage categories" on public.categories;
 create policy "Admins manage categories"
   on public.categories for all
   to authenticated
-  using (true)
-  with check (true);
+  using (public.is_admin())
+  with check (public.is_admin());
 
--- Menu Items
+-- Menu Items: public reads available; ONLY admins mutate
 drop policy if exists "Public can view available menu items" on public.menu_items;
 create policy "Public can view available menu items"
   on public.menu_items for select
-  using (is_available = true or auth.role() = 'authenticated');
+  using (is_available = true or public.is_admin());
 
 drop policy if exists "Admins can insert menu items" on public.menu_items;
 create policy "Admins can insert menu items"
-  on public.menu_items for insert to authenticated with check (true);
+  on public.menu_items for insert to authenticated with check (public.is_admin());
 
 drop policy if exists "Admins can update menu items" on public.menu_items;
 create policy "Admins can update menu items"
-  on public.menu_items for update to authenticated using (true) with check (true);
+  on public.menu_items for update to authenticated
+  using (public.is_admin()) with check (public.is_admin());
 
 drop policy if exists "Admins can delete menu items" on public.menu_items;
 create policy "Admins can delete menu items"
-  on public.menu_items for delete to authenticated using (true);
+  on public.menu_items for delete to authenticated using (public.is_admin());
 
--- Coupons (public can read active coupons for validation; admins manage all)
+-- Coupons: public reads active; ONLY admins mutate
 drop policy if exists "Public can read active coupons" on public.coupons;
 create policy "Public can read active coupons"
   on public.coupons for select
-  using (is_active = true or auth.role() = 'authenticated');
+  using (is_active = true or public.is_admin());
 
 drop policy if exists "Admins manage coupons" on public.coupons;
 create policy "Admins manage coupons"
-  on public.coupons for all to authenticated using (true) with check (true);
+  on public.coupons for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
 
--- Orders (server uses service_role to create/verify paid orders; admins manage all)
+-- Orders: customers read ONLY their own orders; ONLY admins view/update/delete all
+drop policy if exists "Customers view own orders" on public.orders;
+create policy "Customers view own orders"
+  on public.orders for select to authenticated
+  using (
+    public.is_admin()
+    or user_id = auth.uid()
+    or lower(customer_email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+  );
+
 drop policy if exists "Admins can view orders" on public.orders;
-create policy "Admins can view orders"
-  on public.orders for select to authenticated using (true);
-
 drop policy if exists "Admins can update orders" on public.orders;
 create policy "Admins can update orders"
-  on public.orders for update to authenticated using (true) with check (true);
+  on public.orders for update to authenticated
+  using (public.is_admin()) with check (public.is_admin());
 
 drop policy if exists "Admins can delete orders" on public.orders;
 create policy "Admins can delete orders"
-  on public.orders for delete to authenticated using (true);
+  on public.orders for delete to authenticated using (public.is_admin());
 
--- Reservations
+-- Reservations: anyone can insert pending; customers read ONLY their own; ONLY admins manage all
 drop policy if exists "Public can create reservations" on public.reservations;
 create policy "Public can create reservations"
   on public.reservations for insert to anon, authenticated
   with check (status = 'pending');
 
 drop policy if exists "Admins can view reservations" on public.reservations;
-create policy "Admins can view reservations"
-  on public.reservations for select to authenticated using (true);
+drop policy if exists "Customers view own reservations" on public.reservations;
+create policy "Customers view own reservations"
+  on public.reservations for select to authenticated
+  using (
+    public.is_admin()
+    or user_id = auth.uid()
+    or lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+  );
 
 drop policy if exists "Admins can update reservations" on public.reservations;
 create policy "Admins can update reservations"
-  on public.reservations for update to authenticated using (true) with check (true);
+  on public.reservations for update to authenticated
+  using (public.is_admin()) with check (public.is_admin());
 
 drop policy if exists "Admins can delete reservations" on public.reservations;
 create policy "Admins can delete reservations"
-  on public.reservations for delete to authenticated using (true);
+  on public.reservations for delete to authenticated using (public.is_admin());
 
--- Newsletter
+-- Newsletter: anyone can subscribe; ONLY admins read/delete
 drop policy if exists "Public can subscribe to newsletter" on public.newsletter_subscribers;
 create policy "Public can subscribe to newsletter"
   on public.newsletter_subscribers for insert to anon, authenticated with check (true);
 
 drop policy if exists "Admins can view newsletter subscribers" on public.newsletter_subscribers;
 create policy "Admins can view newsletter subscribers"
-  on public.newsletter_subscribers for select to authenticated using (true);
+  on public.newsletter_subscribers for select to authenticated using (public.is_admin());
 
 drop policy if exists "Admins can delete newsletter subscribers" on public.newsletter_subscribers;
 create policy "Admins can delete newsletter subscribers"
-  on public.newsletter_subscribers for delete to authenticated using (true);
+  on public.newsletter_subscribers for delete to authenticated using (public.is_admin());
 
 -- -----------------------------------------------------------------------------
--- 8. REALTIME PUBLICATION (for live order tracking updates)
+-- 9. REALTIME PUBLICATION
 -- -----------------------------------------------------------------------------
 do $$
 begin
@@ -308,14 +433,14 @@ exception
 end $$;
 
 -- -----------------------------------------------------------------------------
--- 9. DEFAULT CATEGORIES & COUPONS SEED
+-- 10. DEFAULT CATEGORIES & COUPONS SEED
 -- -----------------------------------------------------------------------------
 insert into public.categories (name, slug, description, sort_order) values
   ('Breakfast', 'breakfast', 'Artisanal morning plates and single-origin espresso.', 1),
   ('Lunch', 'lunch', 'Refined midday mains and seasonal bowls.', 2),
   ('Dinner', 'dinner', 'Wood-fired signatures and tasting-menu classics.', 3),
   ('Pizza', 'pizza', '72-hour fermented sourdough wood-oven pies.', 4),
-  ('Burger', 'burger', 'Dry-aged hearth-seared burgers on brioche.', 5),
+  ('Burger', 'burger', 'Hearth-seared gourmet brioche burgers.', 5),
   ('Drinks', 'drinks', 'Smoked cocktails, cellar wines, and zero-proof pours.', 6),
   ('Desserts', 'desserts', 'Architectural patisserie and artisanal gelato.', 7)
 on conflict (name) do nothing;
@@ -327,7 +452,7 @@ insert into public.coupons (code, description, discount_type, discount_value, mi
 on conflict (code) do nothing;
 
 -- -----------------------------------------------------------------------------
--- 10. STORAGE BUCKET & POLICIES
+-- 11. STORAGE BUCKET & STRICT ADMIN WRITE POLICIES
 -- -----------------------------------------------------------------------------
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
@@ -348,12 +473,15 @@ create policy "Public can read restaurant images"
 
 drop policy if exists "Admins can upload restaurant images" on storage.objects;
 create policy "Admins can upload restaurant images"
-  on storage.objects for insert to authenticated with check (bucket_id = 'restaurant-images');
+  on storage.objects for insert to authenticated
+  with check (bucket_id = 'restaurant-images' and public.is_admin());
 
 drop policy if exists "Admins can update restaurant images" on storage.objects;
 create policy "Admins can update restaurant images"
-  on storage.objects for update to authenticated using (bucket_id = 'restaurant-images');
+  on storage.objects for update to authenticated
+  using (bucket_id = 'restaurant-images' and public.is_admin());
 
 drop policy if exists "Admins can delete restaurant images" on storage.objects;
 create policy "Admins can delete restaurant images"
-  on storage.objects for delete to authenticated using (bucket_id = 'restaurant-images');
+  on storage.objects for delete to authenticated
+  using (bucket_id = 'restaurant-images' and public.is_admin());

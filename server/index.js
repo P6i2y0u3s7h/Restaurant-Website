@@ -89,6 +89,63 @@ app.use(
 app.use(express.json({ limit: '1mb' }));
 
 // =============================================================================
+// ROLE-BASED ACCESS CONTROL MIDDLEWARE (Admin API protection)
+// =============================================================================
+async function requireAdmin(req, res, next) {
+  try {
+    if (!supabaseAdmin) {
+      return res.status(503).json({
+        error: 'Supabase auth backend is not configured on the server.',
+      });
+    }
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
+    if (!token) {
+      return res.status(401).json({ error: 'Authentication required.' });
+    }
+    const { data: userData, error: userErr } = await supabaseAdmin.auth.getUser(token);
+    if (userErr || !userData?.user) {
+      return res.status(401).json({ error: 'Invalid or expired session token.' });
+    }
+    const { data: profile, error: profErr } = await supabaseAdmin
+      .from('profiles')
+      .select('role')
+      .eq('id', userData.user.id)
+      .maybeSingle();
+
+    if (profErr || profile?.role !== 'admin') {
+      return res.status(403).json({ error: 'Forbidden: admin role required.' });
+    }
+    req.user = userData.user;
+    return next();
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Authorization check failed.' });
+  }
+}
+
+app.get('/api/admin/summary', requireAdmin, async (_req, res) => {
+  try {
+    const [ordersRes, resvRes, menuRes] = await Promise.all([
+      supabaseAdmin.from('orders').select('total_amount, status'),
+      supabaseAdmin.from('reservations').select('status'),
+      supabaseAdmin.from('menu_items').select('id', { count: 'exact', head: true }),
+    ]);
+    const orders = ordersRes.data || [];
+    const revenue = orders
+      .filter((o) => o.status !== 'cancelled')
+      .reduce((sum, o) => sum + Number(o.total_amount || 0), 0);
+    return res.json({
+      totalOrders: orders.length,
+      totalRevenue: roundMoney(revenue),
+      totalReservations: (resvRes.data || []).length,
+      totalMenuItems: menuRes.count || 0,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// =============================================================================
 // SHARED AUTHORITATIVE PRICING & COUPON HELPERS
 // =============================================================================
 const TAX_RATE = 0.05; // 5% GST

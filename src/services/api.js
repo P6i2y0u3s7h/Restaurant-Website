@@ -555,6 +555,60 @@ export async function fetchOrderByNumber(orderNumber) {
   return found;
 }
 
+export async function fetchMyOrders({ userId, email }) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (isSupabaseConfigured && supabase && (userId || cleanEmail)) {
+    let query = supabase
+      .from('orders')
+      .select('*')
+      .order('created_at', { ascending: false });
+    if (userId && cleanEmail) {
+      query = query.or(`user_id.eq.${userId},customer_email.eq.${cleanEmail}`);
+    } else if (userId) {
+      query = query.eq('user_id', userId);
+    } else {
+      query = query.eq('customer_email', cleanEmail);
+    }
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
+    return data || [];
+  }
+
+  const list = readJson(LS_ORDERS_KEY, INITIAL_DEMO_ORDERS);
+  return list.filter(
+    (o) =>
+      (userId && o.user_id === userId) ||
+      (cleanEmail && String(o.customer_email || '').toLowerCase() === cleanEmail)
+  );
+}
+
+export async function fetchMyReservations({ userId, email }) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (isSupabaseConfigured && supabase && (userId || cleanEmail)) {
+    let query = supabase
+      .from('reservations')
+      .select('*')
+      .order('created_at', { ascending: false });
+    if (userId && cleanEmail) {
+      query = query.or(`user_id.eq.${userId},email.eq.${cleanEmail}`);
+    } else if (userId) {
+      query = query.eq('user_id', userId);
+    } else {
+      query = query.eq('email', cleanEmail);
+    }
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
+    return data || [];
+  }
+
+  const list = readJson(LS_RES_KEY, INITIAL_DEMO_RESERVATIONS);
+  return list.filter(
+    (r) =>
+      (userId && r.user_id === userId) ||
+      (cleanEmail && String(r.email || '').toLowerCase() === cleanEmail)
+  );
+}
+
 export async function fetchAllOrders() {
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase
@@ -681,6 +735,7 @@ export async function notifyReservationEmail(reservation) {
 
 export async function createReservation(payload) {
   const record = {
+    user_id: payload.userId || null,
     confirmation_code: generateConfirmationCode(),
     name: payload.name.trim(),
     phone: payload.phone.trim(),
@@ -836,46 +891,8 @@ export async function deleteNewsletterSubscriber(id) {
 }
 
 // =============================================================================
-// ADMIN AUTH API
+// DEMO DATA RESET
 // =============================================================================
-export async function getAdminSession() {
-  if (isSupabaseConfigured && supabase) {
-    const { data } = await supabase.auth.getSession();
-    return data?.session || null;
-  }
-  return readJson(LS_ADMIN_SESSION_KEY, null);
-}
-
-export async function signInAdmin(email, password) {
-  if (isSupabaseConfigured && supabase) {
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    });
-    if (error) throw new Error(error.message || 'Invalid credentials.');
-    return data.session;
-  }
-
-  const session = {
-    user: { email: email || 'admin@aureliadining.com', role: 'demo-admin' },
-    isDemo: true,
-  };
-  writeJson(LS_ADMIN_SESSION_KEY, session);
-  return session;
-}
-
-export async function signOutAdmin() {
-  if (isSupabaseConfigured && supabase) {
-    await supabase.auth.signOut();
-    return;
-  }
-  try {
-    window.localStorage.removeItem(LS_ADMIN_SESSION_KEY);
-  } catch {
-    // ignore
-  }
-}
-
 export function resetDemoData() {
   if (!isSupabaseConfigured) {
     writeJson(LS_MENU_KEY, INITIAL_MENU_ITEMS);

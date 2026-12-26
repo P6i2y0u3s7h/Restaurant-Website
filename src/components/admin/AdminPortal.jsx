@@ -13,10 +13,8 @@ import {
   LogOut,
   RefreshCw,
   Download,
-  Lock,
   Database,
   Star,
-  AlertCircle,
   Loader2,
   Eye,
   EyeOff,
@@ -26,7 +24,8 @@ import {
   Tag,
   MessageCircle,
 } from 'lucide-react';
-import { isSupabaseConfigured, supabase } from '../../lib/supabase';
+import { isSupabaseConfigured } from '../../lib/supabase';
+import { useAuth } from '../../context/AuthContext';
 import {
   fetchMenuItems,
   createMenuItem,
@@ -46,15 +45,11 @@ import {
   deleteReservation,
   fetchNewsletterSubscribers,
   deleteNewsletterSubscriber,
-  getAdminSession,
-  signInAdmin,
-  signOutAdmin,
   resetDemoData,
 } from '../../services/api';
 import { formatPrice, formatDateTime, ORDER_STAGES } from '../../lib/format';
 import { useToast } from '../ui/ToastProvider';
 import { Logo } from '../ui/Logo';
-import { DiamondDivider } from '../ui/Ornament';
 import { MenuItemModal } from './MenuItemModal';
 import { AdminAnalytics } from './AdminAnalytics';
 
@@ -77,15 +72,9 @@ function exportCsv(filename, headers, rows) {
   URL.revokeObjectURL(url);
 }
 
-export function AdminPortal({ onBackHome, onDataChanged }) {
+export function AdminPortal({ onBackHome, onRedirectLogin, onDataChanged }) {
   const { showToast } = useToast();
-
-  const [session, setSession] = useState(null);
-  const [authChecking, setAuthChecking] = useState(true);
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [authError, setAuthError] = useState('');
-  const [signingIn, setSigningIn] = useState(false);
+  const { isAuthenticated, isAdmin, loading: authChecking, signOut, profile } = useAuth();
 
   const [tab, setTab] = useState('overview');
   const [menuItems, setMenuItems] = useState([]);
@@ -124,27 +113,18 @@ export function AdminPortal({ onBackHome, onDataChanged }) {
     is_active: true,
   });
 
+  // Strict RBAC route protection: redirect guests to unified Login, customers to Homepage
   useEffect(() => {
-    let mounted = true;
-    getAdminSession().then((sess) => {
-      if (mounted) {
-        setSession(sess);
-        setAuthChecking(false);
-      }
-    });
-    if (isSupabaseConfigured && supabase) {
-      const { data: listener } = supabase.auth.onAuthStateChange((_event, sess) => {
-        if (mounted) setSession(sess);
-      });
-      return () => {
-        mounted = false;
-        listener.subscription.unsubscribe();
-      };
+    if (authChecking) return;
+    if (!isAuthenticated) {
+      onRedirectLogin?.();
+      return;
     }
-    return () => {
-      mounted = false;
-    };
-  }, []);
+    if (!isAdmin) {
+      showToast('Unauthorized: admin privileges required.', 'error');
+      onBackHome?.();
+    }
+  }, [authChecking, isAuthenticated, isAdmin, onRedirectLogin, onBackHome, showToast]);
 
   const loadAllData = useCallback(async () => {
     setLoading(true);
@@ -171,33 +151,13 @@ export function AdminPortal({ onBackHome, onDataChanged }) {
   }, [showToast]);
 
   useEffect(() => {
-    if (session) loadAllData();
-  }, [session, loadAllData]);
-
-  const handleLogin = async (e) => {
-    e.preventDefault();
-    setAuthError('');
-    setSigningIn(true);
-    try {
-      const sess = await signInAdmin(email.trim() || 'admin@aureliadining.com', password);
-      setSession(sess);
-    } catch (err) {
-      setAuthError(err.message || 'Sign in failed.');
-    } finally {
-      setSigningIn(false);
-    }
-  };
-
-  const handleDemoEnter = async () => {
-    setSigningIn(true);
-    const sess = await signInAdmin('demo-admin@aureliadining.com', 'demo');
-    setSession(sess);
-    setSigningIn(false);
-  };
+    if (isAuthenticated && isAdmin) loadAllData();
+  }, [isAuthenticated, isAdmin, loadAllData]);
 
   const handleLogout = async () => {
-    await signOutAdmin();
-    setSession(null);
+    await signOut();
+    showToast('Signed out successfully.', 'info');
+    onBackHome?.();
   };
 
   const handleSaveMenuItem = async (form, id) => {
@@ -397,100 +357,10 @@ export function AdminPortal({ onBackHome, onDataChanged }) {
     [reservations, resStatusFilter, resSearch]
   );
 
-  if (authChecking) {
+  if (authChecking || !isAuthenticated || !isAdmin) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-obsidian text-gold">
         <Loader2 className="h-7 w-7 animate-spin" />
-      </div>
-    );
-  }
-
-  if (!session) {
-    return (
-      <div className="min-h-screen bg-obsidian-deep flex flex-col items-center justify-center p-5 relative overflow-hidden">
-        <div className="pointer-events-none absolute inset-0 opacity-20">
-          <img src="/images/hero-interior.jpg" alt="" className="h-full w-full object-cover" />
-          <div className="absolute inset-0 bg-obsidian-deep/85" />
-        </div>
-
-        <div className="relative z-10 w-full max-w-md border border-gold/25 bg-obsidian-soft/95 p-8 sm:p-10 shadow-2xl backdrop-blur-md">
-          <div className="flex flex-col items-center text-center mb-8">
-            <Logo compact />
-            <DiamondDivider className="my-5" />
-            <h1 className="font-serif text-3xl text-cream">Admin Sanctuary</h1>
-            <p className="mt-2 text-xs text-silver">
-              Secure dashboard for orders, analytics, menu, coupons &amp; reservations.
-            </p>
-          </div>
-
-          <div
-            className={`mb-6 flex items-center gap-2.5 border px-3.5 py-2.5 text-xs ${
-              isSupabaseConfigured
-                ? 'border-emerald-500/35 bg-emerald-950/25 text-emerald-200'
-                : 'border-gold/35 bg-gold/10 text-gold-light'
-            }`}
-          >
-            <Database className="h-4 w-4 shrink-0" />
-            {isSupabaseConfigured
-              ? 'Protected by live Supabase Authentication & RLS.'
-              : 'Demo Mode Active — add Supabase keys in .env.local for live cloud auth.'}
-          </div>
-
-          {authError && (
-            <div className="mb-5 flex items-center gap-2 border border-red-500/40 bg-red-950/30 px-3.5 py-2.5 text-xs text-red-200">
-              <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
-              {authError}
-            </div>
-          )}
-
-          {isSupabaseConfigured ? (
-            <form onSubmit={handleLogin} className="space-y-4">
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="Admin Email"
-                className="input-luxury"
-              />
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Password"
-                className="input-luxury"
-              />
-              <button type="submit" disabled={signingIn} className="btn-luxury-solid w-full">
-                {signingIn ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <>
-                    <Lock className="h-3.5 w-3.5" /> Sign In
-                  </>
-                )}
-              </button>
-            </form>
-          ) : (
-            <button
-              type="button"
-              onClick={handleDemoEnter}
-              disabled={signingIn}
-              className="btn-luxury-solid w-full"
-            >
-              Enter Demo Admin Dashboard
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={onBackHome}
-            className="mt-7 flex w-full items-center justify-center gap-2 text-xs uppercase tracking-[0.2em] text-silver hover:text-gold"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            Return to Restaurant Website
-          </button>
-        </div>
       </div>
     );
   }
@@ -505,6 +375,11 @@ export function AdminPortal({ onBackHome, onDataChanged }) {
               <Database className="h-3 w-3" />
               {isSupabaseConfigured ? 'Supabase Live' : 'Demo Mode'}
             </span>
+            {profile?.email && (
+              <span className="hidden lg:inline text-xs text-silver">
+                {profile.email}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2.5">
