@@ -9,10 +9,13 @@ import {
   X,
   Lock,
   ArrowUpRight,
+  ShoppingBag,
+  Package,
 } from 'lucide-react';
 import { Logo } from '../ui/Logo';
 import { DiamondDivider } from '../ui/Ornament';
 import { RESTAURANT_INFO } from '../../data/restaurantData';
+import { useCart } from '../../context/CartContext';
 
 const NAV_LINKS = [
   { label: 'Home', href: '#home', id: 'home' },
@@ -22,7 +25,8 @@ const NAV_LINKS = [
   { label: 'Contact', href: '#contact', id: 'contact' },
 ];
 
-export function Navbar({ onNavigateAdmin }) {
+export function Navbar({ onNavigateAdmin, onNavigateTrack }) {
+  const { itemCount, openCart } = useCart();
   const [isScrolled, setIsScrolled] = useState(false);
   const [isHidden, setIsHidden] = useState(false);
   const [activeSection, setActiveSection] = useState('home');
@@ -33,7 +37,6 @@ export function Navbar({ onNavigateAdmin }) {
     const handleScroll = () => {
       const currentY = window.scrollY;
       setIsScrolled(currentY > 48);
-
       if (currentY > 240 && currentY > lastY && !mobileOpen) {
         setIsHidden(true);
       } else {
@@ -46,20 +49,14 @@ export function Navbar({ onNavigateAdmin }) {
     return () => window.removeEventListener('scroll', handleScroll);
   }, [mobileOpen]);
 
-  // Active section scroll-spy
   useEffect(() => {
-    const sections = NAV_LINKS.map((link) =>
-      document.getElementById(link.id)
-    ).filter(Boolean);
-
+    const sections = NAV_LINKS.map((link) => document.getElementById(link.id)).filter(Boolean);
     if (sections.length === 0) return;
 
     const observer = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            setActiveSection(entry.target.id);
-          }
+          if (entry.isIntersecting) setActiveSection(entry.target.id);
         });
       },
       { rootMargin: '-38% 0px -50% 0px', threshold: 0 }
@@ -69,13 +66,8 @@ export function Navbar({ onNavigateAdmin }) {
     return () => observer.disconnect();
   }, []);
 
-  // Lock body scroll when mobile drawer is open
   useEffect(() => {
-    if (mobileOpen) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = '';
-    }
+    document.body.style.overflow = mobileOpen ? 'hidden' : '';
     return () => {
       document.body.style.overflow = '';
     };
@@ -84,9 +76,7 @@ export function Navbar({ onNavigateAdmin }) {
   const scrollTo = (id) => {
     setMobileOpen(false);
     const el = document.getElementById(id);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   return (
@@ -100,7 +90,7 @@ export function Navbar({ onNavigateAdmin }) {
             : 'bg-gradient-to-b from-obsidian/85 via-obsidian/45 to-transparent'
         }`}
       >
-        {/* Top utility bar — desktop only, collapses smoothly on scroll */}
+        {/* Top utility bar — desktop */}
         <div
           className={`hidden lg:block border-b border-white/10 transition-all duration-500 overflow-hidden ${
             isScrolled ? 'max-h-0 opacity-0 border-b-0' : 'max-h-14 opacity-100'
@@ -156,7 +146,7 @@ export function Navbar({ onNavigateAdmin }) {
           <Logo compact={isScrolled} onClick={() => scrollTo('home')} />
 
           {/* Desktop links */}
-          <nav className="hidden lg:flex items-center gap-8" aria-label="Primary Navigation">
+          <nav className="hidden lg:flex items-center gap-7" aria-label="Primary Navigation">
             {NAV_LINKS.map((link) => {
               const isActive = activeSection === link.id;
               return (
@@ -185,12 +175,42 @@ export function Navbar({ onNavigateAdmin }) {
             })}
           </nav>
 
-          {/* Desktop CTA + Mobile trigger */}
-          <div className="flex items-center gap-4">
+          {/* Actions: Track Order + Cart Bag + Book a Table + Mobile Menu */}
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            <button
+              type="button"
+              onClick={onNavigateTrack}
+              title="Track Order"
+              aria-label="Track Order"
+              className="hidden sm:inline-flex h-10 items-center gap-1.5 border border-gold/25 bg-obsidian/50 px-3 text-[10.5px] font-semibold uppercase tracking-[0.18em] text-cream-muted transition-colors hover:border-gold hover:text-gold"
+            >
+              <Package className="h-3.5 w-3.5 text-gold" />
+              <span className="hidden xl:inline">Track</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={openCart}
+              aria-label={`Open shopping bag (${itemCount} items)`}
+              className="relative inline-flex h-10 w-10 items-center justify-center border border-gold/35 bg-obsidian/60 text-gold transition-colors hover:border-gold hover:bg-gold hover:text-obsidian"
+            >
+              <ShoppingBag className="h-4 w-4" />
+              {itemCount > 0 && (
+                <motion.span
+                  key={itemCount}
+                  initial={{ scale: 0.6 }}
+                  animate={{ scale: 1 }}
+                  className="absolute -top-1.5 -right-1.5 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-gold px-1 text-[10px] font-bold text-obsidian shadow"
+                >
+                  {itemCount}
+                </motion.span>
+              )}
+            </button>
+
             <button
               type="button"
               onClick={() => scrollTo('reservation')}
-              className="hidden sm:inline-flex btn-luxury-solid !py-3 !px-6 !text-[11px]"
+              className="hidden md:inline-flex btn-luxury-solid !py-2.5 !px-5 !text-[10.5px]"
             >
               Book a Table
             </button>
@@ -199,7 +219,7 @@ export function Navbar({ onNavigateAdmin }) {
               type="button"
               onClick={() => setMobileOpen(true)}
               aria-label="Open navigation menu"
-              className="inline-flex lg:hidden h-11 w-11 items-center justify-center border border-gold/30 text-gold transition-colors hover:border-gold hover:bg-gold/10"
+              className="inline-flex lg:hidden h-10 w-10 items-center justify-center border border-gold/30 text-gold transition-colors hover:border-gold hover:bg-gold/10"
             >
               <Menu className="h-5 w-5" />
             </button>
@@ -240,7 +260,7 @@ export function Navbar({ onNavigateAdmin }) {
                   </button>
                 </div>
 
-                <nav className="mt-12 flex flex-col divide-y divide-white/10 border-y border-white/10">
+                <nav className="mt-10 flex flex-col divide-y divide-white/10 border-y border-white/10">
                   {NAV_LINKS.map((link) => {
                     const isActive = activeSection === link.id;
                     return (
@@ -257,7 +277,7 @@ export function Navbar({ onNavigateAdmin }) {
                       >
                         <span className="flex items-center gap-3">
                           <span
-                            className={`h-1.5 w-1.5 rotate-45 border border-gold transition-colors ${
+                            className={`h-1.5 w-1.5 rotate-45 border border-gold ${
                               isActive ? 'bg-gold' : 'bg-transparent'
                             }`}
                           />
@@ -267,6 +287,20 @@ export function Navbar({ onNavigateAdmin }) {
                       </a>
                     );
                   })}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileOpen(false);
+                      onNavigateTrack();
+                    }}
+                    className="flex items-center justify-between py-4 text-xs font-semibold uppercase tracking-[0.25em] text-cream hover:text-gold"
+                  >
+                    <span className="flex items-center gap-3">
+                      <Package className="h-3.5 w-3.5 text-gold" />
+                      Track Order
+                    </span>
+                    <ArrowUpRight className="h-3.5 w-3.5 opacity-60" />
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -299,9 +333,6 @@ export function Navbar({ onNavigateAdmin }) {
                   {RESTAURANT_INFO.addressLine1}
                   <br />
                   {RESTAURANT_INFO.addressLine2}
-                </p>
-                <p className="mt-2 text-xs text-silver">
-                  {RESTAURANT_INFO.hours.dailyShort}
                 </p>
                 <a
                   href={RESTAURANT_INFO.phoneHref}

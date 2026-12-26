@@ -13,6 +13,7 @@ import {
   Check,
   AlertCircle,
   Armchair,
+  MessageCircle,
 } from 'lucide-react';
 import {
   RESTAURANT_INFO,
@@ -20,6 +21,7 @@ import {
   SEATING_OPTIONS,
 } from '../../data/restaurantData';
 import { createReservation } from '../../services/api';
+import { useToast } from '../ui/ToastProvider';
 import { DiamondDivider } from '../ui/Ornament';
 import { ScrollReveal } from '../ui/ScrollReveal';
 
@@ -31,7 +33,31 @@ function getTodayIso() {
   return `${y}-${m}-${d}`;
 }
 
+function buildWhatsAppUrl(data, refCode = '') {
+  const target = (
+    import.meta.env.VITE_WHATSAPP_NUMBER || RESTAURANT_INFO.whatsappNumber
+  ).replace(/\D/g, '');
+  const lines = [
+    'Hello Aurelia Hearth & Table,',
+    'I would like to reserve a table:',
+    '',
+    refCode ? `Reference ID: ${refCode}` : null,
+    `Name: ${data.name}`,
+    `Phone: ${data.phone}`,
+    `Date: ${data.date || data.reservation_date}`,
+    `Time: ${data.time || data.reservation_time}`,
+    `Guests: ${data.guests}`,
+    `Seating: ${data.seating || 'Main Dining'}`,
+    (data.specialRequests || data.special_requests)
+      ? `Special Requests: ${data.specialRequests || data.special_requests}`
+      : null,
+  ].filter(Boolean);
+
+  return `https://wa.me/${target}?text=${encodeURIComponent(lines.join('\n'))}`;
+}
+
 export function Reservation({ prefillNote = '', onClearPrefill }) {
+  const { showToast } = useToast();
   const [form, setForm] = useState({
     name: '',
     phone: '',
@@ -51,15 +77,12 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
   useEffect(() => {
     if (prefillNote) {
       setConfirmation(null);
-      setForm((prev) => ({
-        ...prev,
-        specialRequests: prefillNote,
-      }));
+      setForm((prev) => ({ ...prev, specialRequests: prefillNote }));
       if (onClearPrefill) onClearPrefill();
     }
   }, [prefillNote, onClearPrefill]);
 
-  const validate = () => {
+  const validate = ({ requireEmail = true } = {}) => {
     const nextErrors = {};
     if (!form.name.trim() || form.name.trim().length < 2) {
       nextErrors.name = 'Please enter your full name.';
@@ -67,7 +90,10 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
     if (!form.phone.trim() || form.phone.replace(/\D/g, '').length < 7) {
       nextErrors.phone = 'Enter a valid phone number (at least 7 digits).';
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
+    if (
+      requireEmail &&
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())
+    ) {
       nextErrors.email = 'Please enter a valid email address.';
     }
     if (!form.date || form.date < getTodayIso()) {
@@ -87,25 +113,49 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
   const handleChange = (field) => (e) => {
     const value = e.target.value;
     setForm((prev) => ({ ...prev, [field]: value }));
-    if (errors[field]) {
-      setErrors((prev) => ({ ...prev, [field]: '' }));
-    }
+    if (errors[field]) setErrors((prev) => ({ ...prev, [field]: '' }));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSubmitError('');
-    if (!validate()) return;
+    if (!validate({ requireEmail: true })) return;
 
     setSubmitting(true);
     try {
-      const saved = await createReservation(form);
+      const saved = await createReservation({ ...form, bookingChannel: 'web' });
       setConfirmation(saved);
+      showToast(`Reservation ${saved.confirmation_code} saved!`);
     } catch (err) {
       setSubmitError(err.message || 'Unable to confirm reservation right now.');
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleWhatsAppBooking = async () => {
+    setSubmitError('');
+    if (!validate({ requireEmail: false })) {
+      showToast('Complete your name, phone, date, time, and guest count for WhatsApp booking.', 'info');
+      return;
+    }
+
+    let refCode = '';
+    try {
+      const saved = await createReservation({
+        ...form,
+        email: form.email.trim() || 'whatsapp-guest@aureliadining.com',
+        bookingChannel: 'whatsapp',
+      });
+      refCode = saved.confirmation_code;
+      setConfirmation(saved);
+    } catch {
+      // Still allow opening WhatsApp cleanly even if DB is offline
+    }
+
+    const url = buildWhatsAppUrl(form, refCode);
+    window.open(url, '_blank', 'noopener,noreferrer');
+    showToast('Opening WhatsApp with your booking details...');
   };
 
   const copyCode = async () => {
@@ -114,8 +164,9 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
       await navigator.clipboard.writeText(confirmation.confirmation_code);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
+      showToast('Reference ID copied!');
     } catch {
-      // ignore clipboard errors
+      // ignore
     }
   };
 
@@ -151,28 +202,39 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
                     initial={{ opacity: 0, scale: 0.96 }}
                     animate={{ opacity: 1, scale: 1 }}
                     exit={{ opacity: 0 }}
-                    className="flex min-h-[420px] flex-col items-center justify-center text-center py-6"
+                    className="flex min-h-[440px] flex-col items-center justify-center text-center py-6"
                   >
                     <div className="flex h-16 w-16 items-center justify-center rounded-full border border-gold/50 bg-gold/10 text-gold">
                       <CheckCircle2 className="h-8 w-8" />
                     </div>
                     <span className="section-subtitle mt-6">
-                      Reservation Received
+                      Reservation Received · Status: Pending
                     </span>
                     <h2 className="mt-2 font-serif text-4xl sm:text-5xl text-cream">
                       We Await Your Arrival
                     </h2>
                     <DiamondDivider className="my-5" />
                     <p className="max-w-md text-sm leading-relaxed text-cream-muted/85">
-                      Thank you, <span className="text-cream font-medium">{confirmation.name}</span>. Your table request for{' '}
-                      <span className="text-gold">{confirmation.guests} guests</span> on{' '}
-                      <span className="text-gold">{confirmation.reservation_date}</span> at{' '}
-                      <span className="text-gold">{confirmation.reservation_time}</span> ({confirmation.seating}) has been saved.
+                      Thank you,{' '}
+                      <span className="text-cream font-medium">
+                        {confirmation.name}
+                      </span>
+                      . Your booking for{' '}
+                      <span className="text-gold">{confirmation.guests} guests</span>{' '}
+                      on{' '}
+                      <span className="text-gold">
+                        {confirmation.reservation_date}
+                      </span>{' '}
+                      at{' '}
+                      <span className="text-gold">
+                        {confirmation.reservation_time}
+                      </span>{' '}
+                      ({confirmation.seating}) has been logged for our concierge.
                     </p>
 
                     <div className="mt-7 flex items-center gap-3 border border-gold/35 bg-obsidian-card px-5 py-3">
                       <span className="text-[10.5px] uppercase tracking-[0.22em] text-silver">
-                        Ref Code:
+                        Ref ID:
                       </span>
                       <span className="font-mono text-base font-semibold tracking-wider text-gold">
                         {confirmation.confirmation_code}
@@ -191,20 +253,33 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
                       </button>
                     </div>
 
-                    <p className="mt-4 text-xs text-silver">
-                      Confirmation sent to {confirmation.email}. For urgent changes call{' '}
-                      <a href={RESTAURANT_INFO.phoneHref} className="text-gold hover:underline">
-                        {RESTAURANT_INFO.phone}
-                      </a>.
+                    <p className="mt-4 text-xs text-silver max-w-md">
+                      {confirmation.email_sent
+                        ? `Confirmation email sent to ${confirmation.email}.`
+                        : `Email notification is optional (configure SMTP in .env to auto-email ${confirmation.email}). Save your reference ID or message us on WhatsApp below.`}
                     </p>
 
-                    <button
-                      type="button"
-                      onClick={resetForm}
-                      className="btn-luxury mt-8"
-                    >
-                      Make Another Reservation
-                    </button>
+                    <div className="mt-8 flex flex-wrap justify-center gap-3">
+                      <a
+                        href={buildWhatsAppUrl(
+                          confirmation,
+                          confirmation.confirmation_code
+                        )}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-2 border border-emerald-400/50 bg-emerald-600/20 px-6 py-3 text-[11px] font-semibold uppercase tracking-[0.2em] text-emerald-200 transition-colors hover:bg-emerald-500 hover:text-obsidian"
+                      >
+                        <MessageCircle className="h-4 w-4" />
+                        Share on WhatsApp
+                      </a>
+                      <button
+                        type="button"
+                        onClick={resetForm}
+                        className="btn-luxury !py-3 !px-6 !text-[11px]"
+                      >
+                        Make Another Booking
+                      </button>
+                    </div>
                   </motion.div>
                 ) : (
                   <motion.form
@@ -216,7 +291,7 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
                     noValidate
                   >
                     <div className="text-center mb-9">
-                      <span className="section-subtitle">Online Reservation</span>
+                      <span className="section-subtitle">Online &amp; WhatsApp Booking</span>
                       <h2 className="mt-2 font-serif text-4xl sm:text-5xl text-cream">
                         Book a Table
                       </h2>
@@ -228,7 +303,7 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
                         >
                           {RESTAURANT_INFO.phone}
                         </a>{' '}
-                        or complete the reservation form below.
+                        or reserve online / via WhatsApp below.
                       </p>
                     </div>
 
@@ -240,7 +315,6 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
                     )}
 
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      {/* Name */}
                       <div>
                         <label htmlFor="res-name" className="sr-only">
                           Full Name
@@ -253,9 +327,7 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
                             placeholder="Your Full Name *"
                             value={form.name}
                             onChange={handleChange('name')}
-                            className={`input-luxury !pl-10 ${
-                              errors.name ? '!border-red-400/70' : ''
-                            }`}
+                            className={`input-luxury !pl-10 ${errors.name ? '!border-red-400/70' : ''}`}
                           />
                         </div>
                         {errors.name && (
@@ -263,7 +335,6 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
                         )}
                       </div>
 
-                      {/* Phone */}
                       <div>
                         <label htmlFor="res-phone" className="sr-only">
                           Phone Number
@@ -276,9 +347,7 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
                             placeholder="Phone Number *"
                             value={form.phone}
                             onChange={handleChange('phone')}
-                            className={`input-luxury !pl-10 ${
-                              errors.phone ? '!border-red-400/70' : ''
-                            }`}
+                            className={`input-luxury !pl-10 ${errors.phone ? '!border-red-400/70' : ''}`}
                           />
                         </div>
                         {errors.phone && (
@@ -286,7 +355,6 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
                         )}
                       </div>
 
-                      {/* Email */}
                       <div className="sm:col-span-2">
                         <label htmlFor="res-email" className="sr-only">
                           Email Address
@@ -296,12 +364,10 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
                           <input
                             id="res-email"
                             type="email"
-                            placeholder="Email Address *"
+                            placeholder="Email Address (for email confirmation) *"
                             value={form.email}
                             onChange={handleChange('email')}
-                            className={`input-luxury !pl-10 ${
-                              errors.email ? '!border-red-400/70' : ''
-                            }`}
+                            className={`input-luxury !pl-10 ${errors.email ? '!border-red-400/70' : ''}`}
                           />
                         </div>
                         {errors.email && (
@@ -309,7 +375,6 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
                         )}
                       </div>
 
-                      {/* Date */}
                       <div>
                         <label htmlFor="res-date" className="sr-only">
                           Reservation Date
@@ -322,9 +387,7 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
                             min={getTodayIso()}
                             value={form.date}
                             onChange={handleChange('date')}
-                            className={`input-luxury !pl-10 ${
-                              errors.date ? '!border-red-400/70' : ''
-                            }`}
+                            className={`input-luxury !pl-10 ${errors.date ? '!border-red-400/70' : ''}`}
                           />
                         </div>
                         {errors.date && (
@@ -332,7 +395,6 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
                         )}
                       </div>
 
-                      {/* Time */}
                       <div>
                         <label htmlFor="res-time" className="sr-only">
                           Reservation Time
@@ -343,9 +405,7 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
                             id="res-time"
                             value={form.time}
                             onChange={handleChange('time')}
-                            className={`input-luxury !pl-10 appearance-none ${
-                              errors.time ? '!border-red-400/70' : ''
-                            }`}
+                            className={`input-luxury !pl-10 appearance-none ${errors.time ? '!border-red-400/70' : ''}`}
                           >
                             {TIME_SLOTS.map((slot) => (
                               <option
@@ -363,7 +423,6 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
                         )}
                       </div>
 
-                      {/* Guests */}
                       <div>
                         <label htmlFor="res-guests" className="sr-only">
                           Number of Guests
@@ -374,21 +433,17 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
                             id="res-guests"
                             value={form.guests}
                             onChange={handleChange('guests')}
-                            className={`input-luxury !pl-10 appearance-none ${
-                              errors.guests ? '!border-red-400/70' : ''
-                            }`}
+                            className={`input-luxury !pl-10 appearance-none ${errors.guests ? '!border-red-400/70' : ''}`}
                           >
-                            {Array.from({ length: 12 }, (_, i) => i + 1).map(
-                              (num) => (
-                                <option
-                                  key={num}
-                                  value={num}
-                                  className="bg-obsidian-card text-cream"
-                                >
-                                  {num} {num === 1 ? 'Person' : 'People'}
-                                </option>
-                              )
-                            )}
+                            {Array.from({ length: 12 }, (_, i) => i + 1).map((num) => (
+                              <option
+                                key={num}
+                                value={num}
+                                className="bg-obsidian-card text-cream"
+                              >
+                                {num} {num === 1 ? 'Person' : 'People'}
+                              </option>
+                            ))}
                           </select>
                         </div>
                         {errors.guests && (
@@ -396,7 +451,6 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
                         )}
                       </div>
 
-                      {/* Seating */}
                       <div>
                         <label htmlFor="res-seating" className="sr-only">
                           Seating Preference
@@ -422,14 +476,13 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
                         </div>
                       </div>
 
-                      {/* Special Requests */}
                       <div className="sm:col-span-2">
                         <label htmlFor="res-requests" className="sr-only">
                           Special Requests
                         </label>
                         <textarea
                           id="res-requests"
-                          rows={4}
+                          rows={3}
                           placeholder="Special requests, allergies, celebrations, or dish preferences..."
                           value={form.specialRequests}
                           onChange={handleChange('specialRequests')}
@@ -438,20 +491,32 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
                       </div>
                     </div>
 
-                    <button
-                      type="submit"
-                      disabled={submitting}
-                      className="btn-luxury-solid mt-6 w-full disabled:cursor-not-allowed disabled:opacity-70"
-                    >
-                      {submitting ? (
-                        <>
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                          Confirming Reservation...
-                        </>
-                      ) : (
-                        'Confirm Table Reservation'
-                      )}
-                    </button>
+                    {/* Dual booking CTAs: Online + WhatsApp */}
+                    <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <button
+                        type="submit"
+                        disabled={submitting}
+                        className="btn-luxury-solid w-full disabled:cursor-not-allowed disabled:opacity-70"
+                      >
+                        {submitting ? (
+                          <>
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                            Confirming...
+                          </>
+                        ) : (
+                          'Confirm Reservation'
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleWhatsAppBooking}
+                        className="inline-flex w-full items-center justify-center gap-2 border border-emerald-400/55 bg-emerald-600/15 px-5 py-3.5 text-[11px] font-semibold uppercase tracking-[0.22em] text-emerald-200 transition-all duration-300 hover:bg-emerald-500 hover:text-obsidian"
+                      >
+                        <MessageCircle className="h-4 w-4" />
+                        Reserve via WhatsApp
+                      </button>
+                    </div>
                   </motion.form>
                 )}
               </AnimatePresence>
@@ -509,7 +574,7 @@ export function Reservation({ prefillNote = '', onClearPrefill }) {
                 </p>
 
                 <p className="mt-7 border-t border-gold/15 pt-5 font-serif italic text-base text-gold-light/85">
-                  Private dining room available for gatherings up to 24 guests.
+                  Instant WhatsApp concierge responses daily 9 AM – 10 PM.
                 </p>
               </div>
             </div>

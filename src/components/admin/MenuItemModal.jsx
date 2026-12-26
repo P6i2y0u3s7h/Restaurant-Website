@@ -1,11 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Upload, Loader2, Image as ImageIcon, AlertCircle } from 'lucide-react';
-import { MENU_CATEGORIES } from '../../data/restaurantData';
 import { uploadFoodImage } from '../../services/api';
 import { isSupabaseConfigured } from '../../lib/supabase';
 
-const EDITABLE_CATEGORIES = MENU_CATEGORIES.filter((c) => c !== 'All');
 const DIETARY_OPTIONS = ['GF', 'V', 'VG', 'Spicy'];
 const GALLERY_PRESETS = [
   { label: 'Lobster', url: '/images/special-lobster.jpg' },
@@ -21,27 +19,38 @@ const GALLERY_PRESETS = [
 
 const EMPTY_FORM = {
   name: '',
-  category: 'Mains',
+  category: 'Dinner',
   price: '',
   original_price: '',
   badge: '',
   description: '',
   pairing_note: '',
+  rating: '4.8',
+  review_count: '24',
+  popularity_score: '85',
+  seasonal_collection: '',
   image_url: '/images/hero-steak.jpg',
   image_path: null,
   dietary_tags: [],
   is_special: false,
+  is_bestseller: false,
+  is_todays_special: false,
   is_featured_dish: false,
   is_available: true,
   sort_order: 20,
 };
 
-export function MenuItemModal({ open, initialItem, onClose, onSave }) {
+export function MenuItemModal({ open, initialItem, categories, onClose, onSave }) {
   const [form, setForm] = useState(EMPTY_FORM);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const fileInputRef = useRef(null);
+
+  const categoryNames =
+    categories && categories.length > 0
+      ? categories.map((c) => c.name)
+      : ['Breakfast', 'Lunch', 'Dinner', 'Pizza', 'Burger', 'Drinks', 'Desserts'];
 
   useEffect(() => {
     if (open) {
@@ -49,26 +58,28 @@ export function MenuItemModal({ open, initialItem, onClose, onSave }) {
       if (initialItem) {
         setForm({
           name: initialItem.name || '',
-          category: initialItem.category || 'Mains',
+          category: initialItem.category || categoryNames[0],
           price: String(initialItem.price ?? ''),
-          original_price: initialItem.original_price
-            ? String(initialItem.original_price)
-            : '',
+          original_price: initialItem.original_price ? String(initialItem.original_price) : '',
           badge: initialItem.badge || '',
           description: initialItem.description || '',
           pairing_note: initialItem.pairing_note || '',
+          rating: String(initialItem.rating ?? '4.8'),
+          review_count: String(initialItem.review_count ?? '0'),
+          popularity_score: String(initialItem.popularity_score ?? '80'),
+          seasonal_collection: initialItem.seasonal_collection || '',
           image_url: initialItem.image_url || '/images/hero-steak.jpg',
           image_path: initialItem.image_path || null,
-          dietary_tags: Array.isArray(initialItem.dietary_tags)
-            ? initialItem.dietary_tags
-            : [],
+          dietary_tags: Array.isArray(initialItem.dietary_tags) ? initialItem.dietary_tags : [],
           is_special: Boolean(initialItem.is_special),
+          is_bestseller: Boolean(initialItem.is_bestseller),
+          is_todays_special: Boolean(initialItem.is_todays_special),
           is_featured_dish: Boolean(initialItem.is_featured_dish),
           is_available: initialItem.is_available !== false,
           sort_order: initialItem.sort_order ?? 20,
         });
       } else {
-        setForm(EMPTY_FORM);
+        setForm({ ...EMPTY_FORM, category: categoryNames[0] || 'Dinner' });
       }
     }
   }, [open, initialItem]);
@@ -89,11 +100,7 @@ export function MenuItemModal({ open, initialItem, onClose, onSave }) {
     setUploading(true);
     try {
       const { publicUrl, storagePath } = await uploadFoodImage(file);
-      setForm((prev) => ({
-        ...prev,
-        image_url: publicUrl,
-        image_path: storagePath,
-      }));
+      setForm((prev) => ({ ...prev, image_url: publicUrl, image_path: storagePath }));
     } catch (err) {
       setError(err.message || 'Image upload failed.');
     } finally {
@@ -154,10 +161,7 @@ export function MenuItemModal({ open, initialItem, onClose, onSave }) {
                 <span className="section-subtitle">
                   {initialItem ? 'Edit Menu Dish' : 'New Menu Dish'}
                 </span>
-                <h3
-                  id="menu-item-modal-title"
-                  className="font-serif text-3xl text-cream"
-                >
+                <h3 id="menu-item-modal-title" className="font-serif text-3xl text-cream">
                   {initialItem ? initialItem.name : 'Create Dish Entry'}
                 </h3>
               </div>
@@ -179,15 +183,11 @@ export function MenuItemModal({ open, initialItem, onClose, onSave }) {
             )}
 
             <form onSubmit={handleSubmit} className="space-y-5">
-              {/* Image preview + Upload */}
-              <div className="grid grid-cols-1 sm:grid-cols-[150px_1fr] gap-4 items-start border border-gold/15 bg-obsidian-card/60 p-4">
+              {/* Image preview + upload */}
+              <div className="grid grid-cols-1 sm:grid-cols-[140px_1fr] gap-4 items-start border border-gold/15 bg-obsidian-card/60 p-4">
                 <div className="relative aspect-square w-full overflow-hidden border border-gold/25 bg-obsidian">
                   {form.image_url ? (
-                    <img
-                      src={form.image_url}
-                      alt="Dish preview"
-                      className="h-full w-full object-cover"
-                    />
+                    <img src={form.image_url} alt="Dish preview" className="h-full w-full object-cover" />
                   ) : (
                     <div className="flex h-full items-center justify-center text-silver">
                       <ImageIcon className="h-6 w-6" />
@@ -201,49 +201,35 @@ export function MenuItemModal({ open, initialItem, onClose, onSave }) {
                 </div>
 
                 <div className="space-y-3">
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-[0.2em] text-gold">
-                      Food Photography{' '}
-                      <span className="text-silver font-normal">
-                        ({isSupabaseConfigured ? 'Supabase Storage' : 'Local Preview'})
-                      </span>
-                    </p>
-                    <p className="mt-1 text-xs text-silver">
-                      Upload a JPG, PNG, WebP, or AVIF file (max 5 MB), or choose a gallery preset.
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap gap-2">
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp,image/avif"
-                      onChange={handleFileUpload}
-                      className="hidden"
-                    />
-                    <button
-                      type="button"
-                      disabled={uploading}
-                      onClick={() => fileInputRef.current?.click()}
-                      className="inline-flex items-center gap-2 border border-gold/50 bg-gold/10 px-3.5 py-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-gold transition-colors hover:bg-gold hover:text-obsidian disabled:opacity-60"
-                    >
-                      <Upload className="h-3.5 w-3.5" />
-                      {uploading ? 'Uploading...' : 'Upload Image'}
-                    </button>
-                  </div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.2em] text-gold">
+                    Food Photography{' '}
+                    <span className="text-silver font-normal">
+                      ({isSupabaseConfigured ? 'Supabase Storage' : 'Local Preview'})
+                    </span>
+                  </p>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/avif"
+                    onChange={handleFileUpload}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-2 border border-gold/50 bg-gold/10 px-3.5 py-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-gold hover:bg-gold hover:text-obsidian disabled:opacity-60"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    {uploading ? 'Uploading...' : 'Upload Image'}
+                  </button>
 
                   <div className="flex flex-wrap gap-1.5">
                     {GALLERY_PRESETS.map((preset) => (
                       <button
                         key={preset.url}
                         type="button"
-                        onClick={() =>
-                          setForm((prev) => ({
-                            ...prev,
-                            image_url: preset.url,
-                            image_path: null,
-                          }))
-                        }
+                        onClick={() => setForm((p) => ({ ...p, image_url: preset.url, image_path: null }))}
                         className={`px-2 py-1 text-[10px] border transition-colors ${
                           form.image_url === preset.url
                             ? 'border-gold bg-gold text-obsidian font-semibold'
@@ -257,7 +243,6 @@ export function MenuItemModal({ open, initialItem, onClose, onSave }) {
                 </div>
               </div>
 
-              {/* Fields */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="sm:col-span-2">
                   <label className="mb-1.5 block text-[11px] uppercase tracking-[0.2em] text-cream-muted">
@@ -267,7 +252,7 @@ export function MenuItemModal({ open, initialItem, onClose, onSave }) {
                     type="text"
                     value={form.name}
                     onChange={(e) => setForm({ ...form, name: e.target.value })}
-                    placeholder="e.g., Seared Hokkaido Scallops"
+                    placeholder="e.g., Wood-Fired Burrata Pizza"
                     className="input-luxury"
                   />
                 </div>
@@ -281,7 +266,7 @@ export function MenuItemModal({ open, initialItem, onClose, onSave }) {
                     onChange={(e) => setForm({ ...form, category: e.target.value })}
                     className="input-luxury"
                   >
-                    {EDITABLE_CATEGORIES.map((c) => (
+                    {categoryNames.map((c) => (
                       <option key={c} value={c} className="bg-obsidian-card">
                         {c}
                       </option>
@@ -297,39 +282,65 @@ export function MenuItemModal({ open, initialItem, onClose, onSave }) {
                     type="text"
                     value={form.badge}
                     onChange={(e) => setForm({ ...form, badge: e.target.value })}
-                    placeholder="e.g., SEASONAL, NEW, SPECIAL"
+                    placeholder="NEW, CHEF'S PICK, SIGNATURE"
                     className="input-luxury"
                   />
                 </div>
 
                 <div>
                   <label className="mb-1.5 block text-[11px] uppercase tracking-[0.2em] text-cream-muted">
-                    Price ($) *
+                    Price (₹) *
                   </label>
                   <input
                     type="number"
-                    step="0.01"
+                    step="1"
                     min="0"
                     value={form.price}
                     onChange={(e) => setForm({ ...form, price: e.target.value })}
-                    placeholder="42.00"
+                    placeholder="890"
                     className="input-luxury"
                   />
                 </div>
 
                 <div>
                   <label className="mb-1.5 block text-[11px] uppercase tracking-[0.2em] text-cream-muted">
-                    Original Price ($) (for offers)
+                    Original Price (₹) (offer)
                   </label>
                   <input
                     type="number"
-                    step="0.01"
+                    step="1"
                     min="0"
                     value={form.original_price}
-                    onChange={(e) =>
-                      setForm({ ...form, original_price: e.target.value })
-                    }
-                    placeholder="Optional strikethrough price"
+                    onChange={(e) => setForm({ ...form, original_price: e.target.value })}
+                    placeholder="Optional strikethrough"
+                    className="input-luxury"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-[11px] uppercase tracking-[0.2em] text-cream-muted">
+                    Rating (1–5)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="1"
+                    max="5"
+                    value={form.rating}
+                    onChange={(e) => setForm({ ...form, rating: e.target.value })}
+                    className="input-luxury"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-[11px] uppercase tracking-[0.2em] text-cream-muted">
+                    Seasonal Collection
+                  </label>
+                  <input
+                    type="text"
+                    value={form.seasonal_collection}
+                    onChange={(e) => setForm({ ...form, seasonal_collection: e.target.value })}
+                    placeholder="Winter Truffle Collection"
                     className="input-luxury"
                   />
                 </div>
@@ -341,31 +352,24 @@ export function MenuItemModal({ open, initialItem, onClose, onSave }) {
                   <textarea
                     rows={3}
                     value={form.description}
-                    onChange={(e) =>
-                      setForm({ ...form, description: e.target.value })
-                    }
-                    placeholder="Key ingredients, technique, and presentation notes..."
+                    onChange={(e) => setForm({ ...form, description: e.target.value })}
                     className="input-luxury resize-none"
                   />
                 </div>
 
                 <div className="sm:col-span-2">
                   <label className="mb-1.5 block text-[11px] uppercase tracking-[0.2em] text-cream-muted">
-                    Sommelier Pairing Note (optional)
+                    Pairing Note (optional)
                   </label>
                   <input
                     type="text"
                     value={form.pairing_note}
-                    onChange={(e) =>
-                      setForm({ ...form, pairing_note: e.target.value })
-                    }
-                    placeholder="e.g., Pairs well with 2020 Meursault Premier Cru"
+                    onChange={(e) => setForm({ ...form, pairing_note: e.target.value })}
                     className="input-luxury"
                   />
                 </div>
               </div>
 
-              {/* Dietary Tags */}
               <div>
                 <span className="mb-2 block text-[11px] uppercase tracking-[0.2em] text-cream-muted">
                   Dietary Tags
@@ -391,23 +395,22 @@ export function MenuItemModal({ open, initialItem, onClose, onSave }) {
                 </div>
               </div>
 
-              {/* Toggles */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 border-t border-white/10 pt-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 border-t border-white/10 pt-4">
                 {[
-                  { key: 'is_special', label: 'Special Badge Filter' },
+                  { key: 'is_bestseller', label: 'Bestseller Badge' },
+                  { key: 'is_todays_special', label: "Today's Special" },
                   { key: 'is_featured_dish', label: 'Hero Special Dish' },
+                  { key: 'is_special', label: 'Include in Specials' },
                   { key: 'is_available', label: 'Visible on Menu' },
                 ].map(({ key, label }) => (
                   <label
                     key={key}
-                    className="flex cursor-pointer items-center gap-2.5 border border-white/10 bg-obsidian-card/70 px-3 py-2.5 text-xs text-cream-muted"
+                    className="flex cursor-pointer items-center gap-2 border border-white/10 bg-obsidian-card/70 px-3 py-2 text-xs text-cream-muted"
                   >
                     <input
                       type="checkbox"
                       checked={form[key]}
-                      onChange={(e) =>
-                        setForm({ ...form, [key]: e.target.checked })
-                      }
+                      onChange={(e) => setForm({ ...form, [key]: e.target.checked })}
                       className="h-4 w-4 accent-[#E4C590]"
                     />
                     {label}

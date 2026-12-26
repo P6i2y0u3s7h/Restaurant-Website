@@ -1,11 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { MotionConfig, motion, AnimatePresence } from 'framer-motion';
+import { ToastProvider } from './components/ui/ToastProvider';
+import { CartProvider } from './context/CartContext';
+import { CartDrawer } from './components/order/CartDrawer';
+import { CheckoutPage } from './components/order/CheckoutPage';
+import { OrderTrackingPage } from './components/order/OrderTrackingPage';
 import { Navbar } from './components/layout/Navbar';
 import { Footer } from './components/layout/Footer';
 import { Hero } from './components/sections/Hero';
 import { Services } from './components/sections/Services';
 import { About } from './components/sections/About';
 import { SpecialDish } from './components/sections/SpecialDish';
+import { SeasonalOffersSection } from './components/sections/SeasonalOffersSection';
 import { MenuSection } from './components/sections/MenuSection';
 import { OurChefs } from './components/sections/OurChefs';
 import { Testimonials } from './components/sections/Testimonials';
@@ -13,32 +19,48 @@ import { Reservation } from './components/sections/Reservation';
 import { WhyChooseUs } from './components/sections/WhyChooseUs';
 import { EventsOffers } from './components/sections/EventsOffers';
 import { AdminPortal } from './components/admin/AdminPortal';
-import { fetchMenuItems } from './services/api';
+import { fetchMenuItems, fetchCategories } from './services/api';
+import { formatPrice } from './lib/format';
 import { Logo } from './components/ui/Logo';
 
-function getRouteFromLocation() {
-  if (window.location.hash.startsWith('#/admin') || window.location.pathname === '/admin') {
-    return 'admin';
+function parseRoute() {
+  const hash = window.location.hash || '';
+  const path = window.location.pathname || '';
+  if (hash.startsWith('#/admin') || path === '/admin') {
+    return { page: 'admin', param: '' };
   }
-  return 'home';
+  if (hash.startsWith('#/checkout') || path === '/checkout') {
+    return { page: 'checkout', param: '' };
+  }
+  if (hash.startsWith('#/track')) {
+    const parts = hash.split('/');
+    return { page: 'track', param: parts[2] || '' };
+  }
+  return { page: 'home', param: '' };
 }
 
 export default function App() {
-  const [route, setRoute] = useState(getRouteFromLocation);
+  const [route, setRoute] = useState(parseRoute);
   const [preloaderDone, setPreloaderDone] = useState(false);
 
   const [menuItems, setMenuItems] = useState([]);
+  const [categories, setCategories] = useState([]);
   const [menuLoading, setMenuLoading] = useState(true);
   const [menuError, setMenuError] = useState('');
   const [activeCategory, setActiveCategory] = useState('All');
+  const [activeCollection, setActiveCollection] = useState('');
   const [reservationPrefill, setReservationPrefill] = useState('');
 
-  const loadMenu = useCallback(async () => {
+  const loadCatalog = useCallback(async () => {
     setMenuLoading(true);
     setMenuError('');
     try {
-      const data = await fetchMenuItems({ includeUnavailable: false });
-      setMenuItems(data);
+      const [itemsData, catsData] = await Promise.all([
+        fetchMenuItems({ includeUnavailable: false }),
+        fetchCategories({ includeInactive: false }),
+      ]);
+      setMenuItems(itemsData);
+      setCategories(catsData);
     } catch (err) {
       setMenuError(err.message || 'Could not load menu items.');
     } finally {
@@ -47,18 +69,16 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    loadMenu();
-  }, [loadMenu]);
+    loadCatalog();
+  }, [loadCatalog]);
 
-  // Brief luxury preloader curtain on initial load
   useEffect(() => {
-    const timer = window.setTimeout(() => setPreloaderDone(true), 850);
+    const timer = window.setTimeout(() => setPreloaderDone(true), 800);
     return () => window.clearTimeout(timer);
   }, []);
 
-  // Listen to browser hash/history changes
   useEffect(() => {
-    const onRouteChange = () => setRoute(getRouteFromLocation());
+    const onRouteChange = () => setRoute(parseRoute());
     window.addEventListener('hashchange', onRouteChange);
     window.addEventListener('popstate', onRouteChange);
     return () => {
@@ -67,20 +87,22 @@ export default function App() {
     };
   }, []);
 
-  const navigateTo = (target) => {
-    if (target === 'admin') {
+  const navigateTo = (page, param = '') => {
+    if (page === 'admin') {
       window.location.hash = '#/admin';
-      setRoute('admin');
-      window.scrollTo({ top: 0, behavior: 'instant' });
+    } else if (page === 'checkout') {
+      window.location.hash = '#/checkout';
+    } else if (page === 'track') {
+      window.location.hash = param ? `#/track/${encodeURIComponent(param)}` : '#/track';
     } else {
-      if (window.location.hash.startsWith('#/admin')) {
+      if (window.location.hash.startsWith('#/')) {
         window.location.hash = '#home';
-      } else if (window.location.pathname === '/admin') {
+      } else if (window.location.pathname !== '/') {
         window.history.pushState({}, '', '/');
       }
-      setRoute('home');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
+    setRoute({ page, param });
+    window.scrollTo({ top: 0, behavior: 'instant' });
   };
 
   const scrollToSection = (id) => {
@@ -89,13 +111,20 @@ export default function App() {
   };
 
   const handleSelectServiceCategory = (category) => {
+    setActiveCollection('');
     setActiveCategory(category);
+    scrollToSection('menu');
+  };
+
+  const handleSelectCollection = (collectionName) => {
+    setActiveCategory('All');
+    setActiveCollection(collectionName);
     scrollToSection('menu');
   };
 
   const handleReserveDish = (dish) => {
     setReservationPrefill(
-      `Interested in ordering: ${dish.name} ($${Number(dish.price).toFixed(2)}).`
+      `Interested in ordering: ${dish.name} (${formatPrice(dish.price)}).`
     );
     scrollToSection('reservation');
   };
@@ -108,7 +137,7 @@ export default function App() {
   const featuredDish = useMemo(() => {
     return (
       menuItems.find((item) => item.is_featured_dish) ||
-      menuItems.find((item) => item.original_price && item.original_price > item.price) ||
+      menuItems.find((item) => item.is_todays_special) ||
       menuItems[0] ||
       null
     );
@@ -116,81 +145,111 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      {/* Brief Luxury Preloader Curtain */}
-      <AnimatePresence>
-        {!preloaderDone && (
-          <motion.div
-            key="preloader"
-            initial={{ opacity: 1 }}
-            exit={{ opacity: 0, transition: { duration: 0.55, ease: 'easeInOut' } }}
-            className="fixed inset-0 z-[200] flex flex-col items-center justify-center bg-obsidian-deep"
-          >
-            <motion.div
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.45 }}
-              className="flex flex-col items-center gap-6"
-            >
-              <Logo />
-              <div className="h-[1px] w-36 overflow-hidden bg-gold/20">
+      <ToastProvider>
+        <CartProvider>
+          {/* Brief Luxury Preloader Curtain */}
+          <AnimatePresence>
+            {!preloaderDone && (
+              <motion.div
+                key="preloader"
+                initial={{ opacity: 1 }}
+                exit={{ opacity: 0, transition: { duration: 0.5, ease: 'easeInOut' } }}
+                className="fixed inset-0 z-[200] flex flex-col items-center justify-center bg-obsidian-deep"
+              >
                 <motion.div
-                  initial={{ x: '-100%' }}
-                  animate={{ x: '100%' }}
-                  transition={{ duration: 0.85, ease: 'easeInOut' }}
-                  className="h-full w-full bg-gold"
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.4 }}
+                  className="flex flex-col items-center gap-6"
+                >
+                  <Logo />
+                  <div className="h-[1px] w-36 overflow-hidden bg-gold/20">
+                    <motion.div
+                      initial={{ x: '-100%' }}
+                      animate={{ x: '100%' }}
+                      transition={{ duration: 0.8, ease: 'easeInOut' }}
+                      className="h-full w-full bg-gold"
+                    />
+                  </div>
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {route.page === 'admin' ? (
+            <AdminPortal
+              onBackHome={() => navigateTo('home')}
+              onDataChanged={loadCatalog}
+            />
+          ) : route.page === 'checkout' ? (
+            <CheckoutPage
+              onBackHome={() => navigateTo('home')}
+              onTrackOrder={(orderNo) => navigateTo('track', orderNo)}
+            />
+          ) : route.page === 'track' ? (
+            <OrderTrackingPage
+              initialOrderNumber={route.param}
+              onBackHome={() => navigateTo('home')}
+            />
+          ) : (
+            <div className="min-h-screen bg-obsidian text-white">
+              <Navbar
+                onNavigateAdmin={() => navigateTo('admin')}
+                onNavigateTrack={() => navigateTo('track')}
+              />
+
+              <main>
+                <Hero
+                  onExploreMenu={() => scrollToSection('menu')}
+                  onBookTable={() => scrollToSection('reservation')}
                 />
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+                <Services onSelectCategory={handleSelectServiceCategory} />
+                <About onBookTable={() => scrollToSection('reservation')} />
+                <SpecialDish
+                  dish={featuredDish}
+                  onViewMenu={() => {
+                    setActiveCollection('');
+                    setActiveCategory('All');
+                    scrollToSection('menu');
+                  }}
+                  onReserveDish={handleReserveDish}
+                />
+                <SeasonalOffersSection
+                  onSelectCollection={handleSelectCollection}
+                />
+                <MenuSection
+                  items={menuItems}
+                  categories={categories}
+                  loading={menuLoading}
+                  error={menuError}
+                  onRetry={loadCatalog}
+                  activeCategory={activeCategory}
+                  onCategoryChange={setActiveCategory}
+                  activeCollection={activeCollection}
+                  onCollectionChange={setActiveCollection}
+                  onReserveDish={handleReserveDish}
+                />
+                <OurChefs />
+                <Testimonials />
+                <Reservation
+                  prefillNote={reservationPrefill}
+                  onClearPrefill={() => setReservationPrefill('')}
+                />
+                <WhyChooseUs />
+                <EventsOffers onReserveEvent={handleReserveEvent} />
+              </main>
 
-      {route === 'admin' ? (
-        <AdminPortal
-          onBackHome={() => navigateTo('home')}
-          onMenuChanged={loadMenu}
-        />
-      ) : (
-        <div className="min-h-screen bg-obsidian text-white">
-          <Navbar onNavigateAdmin={() => navigateTo('admin')} />
+              <Footer
+                onNavigateAdmin={() => navigateTo('admin')}
+                onNavigateTrack={() => navigateTo('track')}
+              />
+            </div>
+          )}
 
-          <main>
-            <Hero
-              onExploreMenu={() => scrollToSection('menu')}
-              onBookTable={() => scrollToSection('reservation')}
-            />
-            <Services onSelectCategory={handleSelectServiceCategory} />
-            <About onBookTable={() => scrollToSection('reservation')} />
-            <SpecialDish
-              dish={featuredDish}
-              onViewMenu={() => {
-                setActiveCategory('All');
-                scrollToSection('menu');
-              }}
-              onReserveDish={handleReserveDish}
-            />
-            <MenuSection
-              items={menuItems}
-              loading={menuLoading}
-              error={menuError}
-              onRetry={loadMenu}
-              activeCategory={activeCategory}
-              onCategoryChange={setActiveCategory}
-              onReserveDish={handleReserveDish}
-            />
-            <OurChefs />
-            <Testimonials />
-            <Reservation
-              prefillNote={reservationPrefill}
-              onClearPrefill={() => setReservationPrefill('')}
-            />
-            <WhyChooseUs />
-            <EventsOffers onReserveEvent={handleReserveEvent} />
-          </main>
-
-          <Footer onNavigateAdmin={() => navigateTo('admin')} />
-        </div>
-      )}
+          {/* Persistent Sliding Cart Sidebar */}
+          <CartDrawer onProceedCheckout={() => navigateTo('checkout')} />
+        </CartProvider>
+      </ToastProvider>
     </MotionConfig>
   );
 }

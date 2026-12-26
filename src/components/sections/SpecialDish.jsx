@@ -1,9 +1,15 @@
 import React from 'react';
-import { Award, Sparkles, ArrowRight } from 'lucide-react';
+import { Award, Sparkles, ArrowRight, ShoppingBag } from 'lucide-react';
 import { DiamondDivider } from '../ui/Ornament';
 import { ScrollReveal } from '../ui/ScrollReveal';
+import { formatPrice } from '../../lib/format';
+import { useCart } from '../../context/CartContext';
+import { useToast } from '../ui/ToastProvider';
 
 export function SpecialDish({ dish, onViewMenu, onReserveDish }) {
+  const { addItem, openCart } = useCart();
+  const { showToast } = useToast();
+
   if (!dish) return null;
 
   const hasDiscount =
@@ -16,11 +22,17 @@ export function SpecialDish({ dish, onViewMenu, onReserveDish }) {
       )
     : 0;
 
+  const handleOrderNow = () => {
+    addItem(dish, 1);
+    showToast(`Added ${dish.name} to your bag.`);
+    openCart();
+  };
+
   return (
     <section
       id="special-dish"
       className="relative overflow-hidden bg-obsidian-deep"
-      aria-label="Featured Signature Dish"
+      aria-label="Today's Featured Special Dish"
     >
       <div className="grid grid-cols-1 lg:grid-cols-2">
         {/* Dramatic full-bleed dish photograph */}
@@ -37,14 +49,15 @@ export function SpecialDish({ dish, onViewMenu, onReserveDish }) {
           <div className="absolute top-6 left-6 sm:top-8 sm:left-8 flex items-center gap-2 border border-gold/60 bg-obsidian/85 px-4 py-2 backdrop-blur-md">
             <Sparkles className="h-3.5 w-3.5 text-gold" />
             <span className="text-[10.5px] font-semibold uppercase tracking-[0.26em] text-gold">
-              {hasDiscount ? `Special Offer · ${discountPercent}% Off` : dish.badge || 'Chef’s Signature'}
+              {hasDiscount
+                ? `Today’s Special · ${discountPercent}% Off`
+                : dish.badge || "Chef's Signature"}
             </span>
           </div>
         </div>
 
         {/* Luxury editorial detail panel */}
         <div className="relative flex items-center px-6 py-20 sm:px-12 lg:px-16 xl:px-24">
-          {/* Subtle decorative lines */}
           <div
             className="pattern-lines pointer-events-none absolute inset-y-0 right-0 w-32 opacity-40"
             aria-hidden="true"
@@ -55,7 +68,7 @@ export function SpecialDish({ dish, onViewMenu, onReserveDish }) {
               <span className="flex h-8 w-8 items-center justify-center rounded-full border border-gold/40 bg-gold/10 animate-float-slow">
                 <Award className="h-4 w-4" />
               </span>
-              <span className="section-subtitle">Special Dish</span>
+              <span className="section-subtitle">Today’s Special Dish</span>
             </div>
 
             <DiamondDivider align="left" className="mb-6" />
@@ -78,34 +91,42 @@ export function SpecialDish({ dish, onViewMenu, onReserveDish }) {
             <div className="mt-8 flex flex-wrap items-baseline gap-4">
               {hasDiscount && (
                 <span className="font-sans text-xl text-silver/70 line-through">
-                  ${Number(dish.original_price).toFixed(2)}
+                  {formatPrice(dish.original_price)}
                 </span>
               )}
               <span className="font-serif text-4xl sm:text-5xl text-gold">
-                ${Number(dish.price).toFixed(2)}
+                {formatPrice(dish.price)}
               </span>
               {hasDiscount && (
                 <span className="rounded-sm bg-gold/15 border border-gold/40 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-gold-light">
-                  Limited Evening Offer
+                  Limited-Time Offer
                 </span>
               )}
             </div>
 
-            <div className="mt-10 flex flex-col sm:flex-row gap-4">
+            <div className="mt-10 flex flex-col sm:flex-row flex-wrap gap-4">
+              <button
+                type="button"
+                onClick={handleOrderNow}
+                className="btn-luxury-solid"
+              >
+                <ShoppingBag className="h-3.5 w-3.5" />
+                Order Now
+              </button>
               <button
                 type="button"
                 onClick={() => onReserveDish(dish)}
-                className="btn-luxury-solid"
+                className="btn-luxury"
               >
-                Reserve For Tonight
+                Reserve Table
               </button>
               <button
                 type="button"
                 onClick={onViewMenu}
-                className="btn-luxury group"
+                className="link-underline self-center py-2"
               >
                 View All Menu
-                <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1" />
+                <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </div>
           </ScrollReveal>

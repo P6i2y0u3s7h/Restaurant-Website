@@ -1,9 +1,24 @@
 import React, { useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Sparkles, AlertCircle, RefreshCw, X, UtensilsCrossed } from 'lucide-react';
-import { MENU_CATEGORIES, RESTAURANT_INFO } from '../../data/restaurantData';
+import {
+  Search,
+  Sparkles,
+  AlertCircle,
+  RefreshCw,
+  X,
+  UtensilsCrossed,
+  Star,
+  ShoppingBag,
+  SlidersHorizontal,
+  Flame,
+} from 'lucide-react';
+import { RESTAURANT_INFO } from '../../data/restaurantData';
 import { SectionHeading, DiamondDivider } from '../ui/Ornament';
 import { ScrollReveal } from '../ui/ScrollReveal';
+import { FoodCard } from '../menu/FoodCard';
+import { formatPrice } from '../../lib/format';
+import { useCart } from '../../context/CartContext';
+import { useToast } from '../ui/ToastProvider';
 
 const DIETARY_LABELS = {
   GF: 'Gluten-Free',
@@ -12,26 +27,124 @@ const DIETARY_LABELS = {
   Spicy: 'Spiced',
 };
 
+const PRICE_RANGES = [
+  { id: 'all', label: 'All Prices' },
+  { id: 'under700', label: 'Under ₹700' },
+  { id: '700to1200', label: '₹700 – ₹1,200' },
+  { id: 'over1200', label: '₹1,200+' },
+];
+
+const SORT_OPTIONS = [
+  { id: 'featured', label: 'Sort: Featured' },
+  { id: 'popular', label: 'Most Popular' },
+  { id: 'rating', label: 'Highest Rated' },
+  { id: 'price_asc', label: 'Price: Low to High' },
+  { id: 'price_desc', label: 'Price: High to Low' },
+];
+
 export function MenuSection({
   items,
+  categories,
   loading,
   error,
   onRetry,
   activeCategory,
   onCategoryChange,
+  activeCollection,
+  onCollectionChange,
   onReserveDish,
 }) {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [priceRange, setPriceRange] = useState('all');
+  const [sortBy, setSortBy] = useState('featured');
   const [onlySpecials, setOnlySpecials] = useState(false);
+  const [onlyPopular, setOnlyPopular] = useState(false);
   const [selectedDish, setSelectedDish] = useState(null);
 
+  const { addItem, openCart } = useCart();
+  const { showToast } = useToast();
+
+  const categoryTabs = useMemo(() => {
+    const names = (categories || []).map((c) => c.name);
+    return ['All', ...names.filter((n) => n !== 'All')];
+  }, [categories]);
+
   const filteredItems = useMemo(() => {
-    return items.filter((item) => {
+    const q = searchQuery.trim().toLowerCase();
+
+    const list = items.filter((item) => {
       const catMatch =
         activeCategory === 'All' || item.category === activeCategory;
-      const specMatch = !onlySpecials || item.is_special || Boolean(item.badge);
-      return catMatch && specMatch;
+      const colMatch =
+        !activeCollection || item.seasonal_collection === activeCollection;
+      const specMatch =
+        !onlySpecials ||
+        item.is_special ||
+        item.is_todays_special ||
+        Boolean(item.badge);
+      const popMatch =
+        !onlyPopular || item.is_bestseller || Number(item.popularity_score) >= 90;
+
+      const price = Number(item.price);
+      const priceMatch =
+        priceRange === 'all' ||
+        (priceRange === 'under700' && price < 700) ||
+        (priceRange === '700to1200' && price >= 700 && price <= 1200) ||
+        (priceRange === 'over1200' && price > 1200);
+
+      const searchMatch =
+        !q ||
+        item.name.toLowerCase().includes(q) ||
+        item.description.toLowerCase().includes(q) ||
+        item.category.toLowerCase().includes(q) ||
+        (item.seasonal_collection || '').toLowerCase().includes(q) ||
+        (item.dietary_tags || []).some((t) => t.toLowerCase().includes(q));
+
+      return catMatch && colMatch && specMatch && popMatch && priceMatch && searchMatch;
     });
-  }, [items, activeCategory, onlySpecials]);
+
+    const sorted = list.slice();
+    if (sortBy === 'price_asc') {
+      sorted.sort((a, b) => Number(a.price) - Number(b.price));
+    } else if (sortBy === 'price_desc') {
+      sorted.sort((a, b) => Number(b.price) - Number(a.price));
+    } else if (sortBy === 'rating') {
+      sorted.sort((a, b) => Number(b.rating) - Number(a.rating));
+    } else if (sortBy === 'popular') {
+      sorted.sort(
+        (a, b) => Number(b.popularity_score) - Number(a.popularity_score)
+      );
+    }
+    return sorted;
+  }, [
+    items,
+    activeCategory,
+    activeCollection,
+    searchQuery,
+    priceRange,
+    sortBy,
+    onlySpecials,
+    onlyPopular,
+  ]);
+
+  const resetAllFilters = () => {
+    setSearchQuery('');
+    setPriceRange('all');
+    setSortBy('featured');
+    setOnlySpecials(false);
+    setOnlyPopular(false);
+    onCategoryChange('All');
+    onCollectionChange?.('');
+  };
+
+  const hasActiveFilters =
+    searchQuery.trim() !== '' ||
+    priceRange !== 'all' ||
+    sortBy !== 'featured' ||
+    onlySpecials ||
+    onlyPopular ||
+    activeCategory !== 'All' ||
+    Boolean(activeCollection);
 
   return (
     <>
@@ -39,7 +152,6 @@ export function MenuSection({
         id="menu"
         className="relative overflow-hidden bg-obsidian py-24 lg:py-32"
       >
-        {/* Subtle decorative corner glow */}
         <div
           className="pointer-events-none absolute top-0 left-1/2 h-[420px] w-[780px] -translate-x-1/2 rounded-full bg-gold/[0.04] blur-3xl"
           aria-hidden="true"
@@ -48,66 +160,165 @@ export function MenuSection({
         <div className="container-luxury relative z-10">
           <ScrollReveal>
             <SectionHeading
-              subtitle="Special Selection"
+              subtitle="Order Online & Dine In"
               title="Delicious Menu"
-              description="Curated courses prepared fresh to order. Select a category below to explore our breakfast rituals, coastal appetizers, wood-fired mains, desserts, and cellar pours."
+              description="Search, filter, and order wood-fired signatures, artisan pizzas, gourmet burgers, breakfast rituals, cocktails, and patisserie straight to your table."
             />
           </ScrollReveal>
 
-          {/* Category filter tabs + Specials toggle */}
-          <ScrollReveal delay={0.08} className="mt-12">
-            <div className="flex flex-col items-center gap-5">
-              <div
-                className="flex flex-wrap items-center justify-center gap-2 sm:gap-3 border-b border-white/10 pb-3"
-                role="tablist"
-                aria-label="Menu categories"
-              >
-                {MENU_CATEGORIES.map((category) => {
-                  const isActive = activeCategory === category;
-                  return (
-                    <button
-                      key={category}
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      onClick={() => onCategoryChange(category)}
-                      className={`relative px-4 py-2 text-[11.5px] font-semibold uppercase tracking-[0.22em] transition-colors cursor-pointer ${
-                        isActive
-                          ? 'text-gold'
-                          : 'text-cream-muted/75 hover:text-cream'
-                      }`}
-                    >
-                      {category}
-                      {isActive && (
-                        <motion.span
-                          layoutId="menu-category-indicator"
-                          transition={{
-                            type: 'spring',
-                            stiffness: 380,
-                            damping: 32,
-                          }}
-                          className="absolute inset-x-2 -bottom-[13px] h-[2px] bg-gold"
-                        />
-                      )}
-                    </button>
-                  );
-                })}
+          {/* Search + Sort + Filter Controls Bar */}
+          <ScrollReveal delay={0.06} className="mt-12 space-y-6">
+            {/* Search & Sort Row */}
+            <div className="mx-auto flex max-w-4xl flex-col gap-3 sm:flex-row">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-gold/80" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search dishes, pizza, burger, truffle, GF..."
+                  aria-label="Search menu dishes"
+                  className="input-luxury !pl-11 !pr-10"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-silver hover:text-gold"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
               </div>
+
+              <div className="relative sm:w-52">
+                <SlidersHorizontal className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gold/80" />
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value)}
+                  aria-label="Sort menu items"
+                  className="input-luxury !pl-10 appearance-none cursor-pointer"
+                >
+                  {SORT_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id} className="bg-obsidian-card">
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Category filter tabs */}
+            <div
+              className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2.5 border-b border-white/10 pb-3"
+              role="tablist"
+              aria-label="Menu categories"
+            >
+              {categoryTabs.map((category) => {
+                const isActive = activeCategory === category;
+                return (
+                  <button
+                    key={category}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => {
+                      onCategoryChange(category);
+                      if (activeCollection) onCollectionChange?.('');
+                    }}
+                    className={`relative px-3.5 py-2 text-[11px] font-semibold uppercase tracking-[0.2em] transition-colors cursor-pointer ${
+                      isActive
+                        ? 'text-gold'
+                        : 'text-cream-muted/75 hover:text-cream'
+                    }`}
+                  >
+                    {category}
+                    {isActive && (
+                      <motion.span
+                        layoutId="menu-category-indicator"
+                        transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+                        className="absolute inset-x-2 -bottom-[13px] h-[2px] bg-gold"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Price & Badge Filter Chips */}
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {PRICE_RANGES.map((range) => (
+                <button
+                  key={range.id}
+                  type="button"
+                  onClick={() => setPriceRange(range.id)}
+                  className={`rounded-full border px-3.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-[0.16em] transition-all ${
+                    priceRange === range.id
+                      ? 'border-gold bg-gold text-obsidian'
+                      : 'border-white/15 bg-obsidian-card text-silver hover:border-gold/50 hover:text-cream'
+                  }`}
+                >
+                  {range.label}
+                </button>
+              ))}
 
               <button
                 type="button"
-                onClick={() => setOnlySpecials((prev) => !prev)}
-                className={`inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-[10.5px] font-semibold uppercase tracking-[0.22em] transition-all cursor-pointer ${
+                onClick={() => setOnlyPopular((p) => !p)}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-[0.16em] transition-all ${
+                  onlyPopular
+                    ? 'border-gold bg-gold text-obsidian'
+                    : 'border-gold/30 bg-obsidian-card text-gold/90 hover:border-gold'
+                }`}
+              >
+                <Flame className="h-3 w-3" />
+                Popular
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setOnlySpecials((p) => !p)}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-[0.16em] transition-all ${
                   onlySpecials
                     ? 'border-gold bg-gold text-obsidian'
                     : 'border-gold/30 bg-obsidian-card text-gold/90 hover:border-gold'
                 }`}
               >
                 <Sparkles className="h-3 w-3" />
-                {onlySpecials ? 'Showing Specials Only' : "Filter: Chef's Specials"}
+                Specials
               </button>
+
+              {activeCollection && (
+                <button
+                  type="button"
+                  onClick={() => onCollectionChange?.('')}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-gold bg-gold/15 px-3.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-[0.15em] text-gold-light"
+                >
+                  {activeCollection}
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={resetAllFilters}
+                  className="px-2.5 py-1 text-[10.5px] uppercase tracking-[0.18em] text-silver underline underline-offset-4 hover:text-gold"
+                >
+                  Clear All
+                </button>
+              )}
             </div>
           </ScrollReveal>
+
+          {/* Count line */}
+          {!loading && !error && (
+            <p className="mt-8 text-center text-xs uppercase tracking-[0.22em] text-silver">
+              Showing <span className="text-gold">{filteredItems.length}</span>{' '}
+              {filteredItems.length === 1 ? 'dish' : 'dishes'}
+            </p>
+          )}
 
           {/* Error state */}
           {error && (
@@ -127,126 +338,85 @@ export function MenuSection({
             </div>
           )}
 
-          {/* Loading skeleton state */}
+          {/* Loading skeletons */}
           {loading ? (
-            <div className="mt-14 grid grid-cols-1 gap-x-14 gap-y-8 lg:grid-cols-2">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="flex items-start gap-5">
-                  <div className="h-24 w-24 shrink-0 rounded-2xl skeleton-shimmer" />
-                  <div className="flex-1 space-y-3 pt-1">
+            <div className="mt-10 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {Array.from({ length: 8 }).map((_, i) => (
+                <div key={i} className="border border-white/10 bg-obsidian-card overflow-hidden">
+                  <div className="aspect-[4/3] skeleton-shimmer" />
+                  <div className="p-5 space-y-3">
                     <div className="h-5 w-3/4 skeleton-shimmer rounded" />
                     <div className="h-3.5 w-full skeleton-shimmer rounded" />
-                    <div className="h-3.5 w-2/3 skeleton-shimmer rounded" />
+                    <div className="h-8 w-1/2 skeleton-shimmer rounded mt-4" />
                   </div>
                 </div>
               ))}
             </div>
           ) : filteredItems.length === 0 ? (
-            <div className="mx-auto mt-16 max-w-md border border-gold/15 bg-obsidian-card/60 px-8 py-12 text-center">
-              <UtensilsCrossed className="mx-auto h-8 w-8 text-gold/70 mb-3" />
-              <h3 className="font-serif text-2xl text-cream">
-                No dishes match this selection
+            /* Empty Search Results UI */
+            <motion.div
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="mx-auto mt-12 max-w-2xl border border-gold/20 bg-obsidian-card/75 px-8 py-14 text-center"
+            >
+              <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-full border border-gold/30 bg-obsidian text-gold">
+                <UtensilsCrossed className="h-7 w-7" />
+              </div>
+              <h3 className="font-serif text-3xl text-cream">
+                No culinary matches found
               </h3>
-              <p className="mt-2 text-sm text-silver">
-                Try switching categories or clearing the specials filter.
+              <p className="mx-auto mt-2.5 max-w-md text-sm text-silver">
+                We couldn’t find any dishes matching{' '}
+                {searchQuery ? (
+                  <span className="text-gold">“{searchQuery}”</span>
+                ) : (
+                  'your selected filters'
+                )}
+                . Try clearing a filter or exploring our chef’s bestsellers below.
               </p>
+
+              <div className="mt-7 flex flex-wrap justify-center gap-2">
+                {['Truffle', 'Pizza', 'Burger', 'Ribeye', 'Cocktail', 'Chocolate'].map(
+                  (hint) => (
+                    <button
+                      key={hint}
+                      type="button"
+                      onClick={() => {
+                        setPriceRange('all');
+                        onCategoryChange('All');
+                        setSearchQuery(hint);
+                      }}
+                      className="border border-white/15 px-3 py-1.5 text-xs text-cream-muted hover:border-gold hover:text-gold transition-colors"
+                    >
+                      Try “{hint}”
+                    </button>
+                  )
+                )}
+              </div>
+
               <button
                 type="button"
-                onClick={() => {
-                  onCategoryChange('All');
-                  setOnlySpecials(false);
-                }}
-                className="btn-luxury mt-6 !py-2.5 !px-6"
+                onClick={resetAllFilters}
+                className="btn-luxury mt-8"
               >
-                Reset Filters
+                Reset All Filters
               </button>
-            </div>
+            </motion.div>
           ) : (
-            /* Signature two-column fine dining menu grid */
+            /* Animated Food Cards Grid */
             <motion.div
               layout
-              className="mt-14 grid grid-cols-1 gap-x-14 gap-y-8 lg:grid-cols-2"
+              className="mt-10 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
             >
               <AnimatePresence mode="popLayout">
-                {filteredItems.map((item) => {
-                  const hasDiscount =
-                    item.original_price &&
-                    Number(item.original_price) > Number(item.price);
-                  return (
-                    <motion.article
-                      key={item.id}
-                      layout
-                      initial={{ opacity: 0, y: 18 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, scale: 0.96 }}
-                      transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-                      onClick={() => setSelectedDish(item)}
-                      className="group relative flex cursor-pointer items-start gap-4 sm:gap-5 rounded-sm border border-transparent p-2.5 sm:p-3 transition-all duration-300 hover:border-gold/20 hover:bg-obsidian-card/60"
-                    >
-                      {/* Food thumbnail */}
-                      <div className="relative h-20 w-20 sm:h-24 sm:w-24 shrink-0 overflow-hidden rounded-2xl border border-gold/20 bg-obsidian-soft">
-                        <img
-                          src={item.image_url}
-                          alt={item.name}
-                          loading="lazy"
-                          className="h-full w-full object-cover object-center transition-transform duration-700 group-hover:scale-110"
-                        />
-                      </div>
-
-                      {/* Details */}
-                      <div className="flex-1 min-w-0">
-                        <div className="flex flex-wrap items-baseline justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2 min-w-0">
-                            <h3 className="font-serif text-[1.35rem] sm:text-[1.5rem] leading-tight text-cream transition-colors group-hover:text-gold">
-                              {item.name}
-                            </h3>
-                            {item.badge && (
-                              <span className="inline-block bg-gold px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-[0.16em] text-obsidian">
-                                {item.badge}
-                              </span>
-                            )}
-                          </div>
-
-                          {/* Dotted leader line on larger screens */}
-                          <span
-                            className="hidden sm:block flex-1 border-b border-dotted border-gold/30 mx-1 translate-y-[-4px]"
-                            aria-hidden="true"
-                          />
-
-                          {/* Price */}
-                          <div className="flex items-baseline gap-2 shrink-0">
-                            {hasDiscount && (
-                              <span className="text-xs text-silver/65 line-through">
-                                ${Number(item.original_price).toFixed(2)}
-                              </span>
-                            )}
-                            <span className="font-serif text-xl sm:text-2xl text-gold">
-                              ${Number(item.price).toFixed(2)}
-                            </span>
-                          </div>
-                        </div>
-
-                        <p className="mt-1.5 text-[0.84rem] leading-relaxed text-silver line-clamp-2">
-                          {item.description}
-                        </p>
-
-                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                          <span className="text-[10px] uppercase tracking-[0.18em] text-gold/70">
-                            {item.category}
-                          </span>
-                          {item.dietary_tags?.map((tag) => (
-                            <span
-                              key={tag}
-                              className="rounded-sm border border-white/15 px-1.5 py-0.5 text-[9.5px] font-medium uppercase tracking-wider text-cream-muted/80"
-                            >
-                              {tag}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    </motion.article>
-                  );
-                })}
+                {filteredItems.map((item, idx) => (
+                  <FoodCard
+                    key={item.id}
+                    item={item}
+                    index={idx}
+                    onInspect={setSelectedDish}
+                  />
+                ))}
               </AnimatePresence>
             </motion.div>
           )}
@@ -254,20 +424,29 @@ export function MenuSection({
           {/* Footer line beneath menu */}
           <ScrollReveal delay={0.1} className="mt-16 text-center">
             <p className="text-sm text-cream-muted/80">
-              During evening service daily from{' '}
-              <span className="text-gold">{RESTAURANT_INFO.hours.dinner}</span> ·
-              Please inform your server of any dietary allergies.
+              Free delivery on orders above <span className="text-gold">₹1,500</span> ·
+              Evening dining {RESTAURANT_INFO.hours.dinner}
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                const el = document.getElementById('reservation');
-                if (el) el.scrollIntoView({ behavior: 'smooth' });
-              }}
-              className="btn-luxury mt-7"
-            >
-              Reserve Your Table
-            </button>
+            <div className="mt-6 flex flex-wrap justify-center gap-4">
+              <button
+                type="button"
+                onClick={openCart}
+                className="btn-luxury-solid"
+              >
+                <ShoppingBag className="h-3.5 w-3.5" />
+                Open Your Bag
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const el = document.getElementById('reservation');
+                  if (el) el.scrollIntoView({ behavior: 'smooth' });
+                }}
+                className="btn-luxury"
+              >
+                Reserve a Table
+              </button>
+            </div>
           </ScrollReveal>
         </div>
       </section>
@@ -319,7 +498,14 @@ export function MenuSection({
 
               <div className="flex flex-col justify-between p-6 sm:p-8">
                 <div>
-                  <span className="section-subtitle">{selectedDish.category}</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="section-subtitle">{selectedDish.category}</span>
+                    <span className="inline-flex items-center gap-1 text-xs text-gold">
+                      <Star className="h-3.5 w-3.5 fill-gold text-gold" />
+                      {Number(selectedDish.rating || 4.8).toFixed(1)} (
+                      {selectedDish.review_count || 64})
+                    </span>
+                  </div>
                   <h3
                     id="dish-modal-title"
                     className="mt-2 font-serif text-3xl leading-tight text-cream"
@@ -357,30 +543,44 @@ export function MenuSection({
                   )}
                 </div>
 
-                <div className="mt-7 flex items-center justify-between gap-4 border-t border-white/10 pt-5">
-                  <div className="flex items-baseline gap-2">
+                <div className="mt-7 space-y-3 border-t border-white/10 pt-5">
+                  <div className="flex items-baseline gap-2.5">
+                    <span className="font-serif text-3xl text-gold">
+                      {formatPrice(selectedDish.price)}
+                    </span>
                     {selectedDish.original_price &&
                       Number(selectedDish.original_price) >
                         Number(selectedDish.price) && (
                         <span className="text-sm text-silver line-through">
-                          ${Number(selectedDish.original_price).toFixed(2)}
+                          {formatPrice(selectedDish.original_price)}
                         </span>
                       )}
-                    <span className="font-serif text-3xl text-gold">
-                      ${Number(selectedDish.price).toFixed(2)}
-                    </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const dish = selectedDish;
-                      setSelectedDish(null);
-                      onReserveDish(dish);
-                    }}
-                    className="btn-luxury-solid !py-2.5 !px-5 !text-[10.5px]"
-                  >
-                    Reserve Table
-                  </button>
+                  <div className="flex flex-wrap gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        addItem(selectedDish, 1);
+                        showToast(`Added ${selectedDish.name} to your bag.`);
+                        setSelectedDish(null);
+                      }}
+                      className="btn-luxury-solid flex-1 !py-2.5 !px-4 !text-[10.5px]"
+                    >
+                      <ShoppingBag className="h-3.5 w-3.5" />
+                      Add to Bag
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const dish = selectedDish;
+                        setSelectedDish(null);
+                        onReserveDish(dish);
+                      }}
+                      className="btn-luxury !py-2.5 !px-4 !text-[10.5px]"
+                    >
+                      Book Table
+                    </button>
+                  </div>
                 </div>
               </div>
             </motion.div>

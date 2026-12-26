@@ -1,37 +1,11 @@
 -- =============================================================================
--- Aurelia Restaurant — Supabase Database Schema, RLS Policies & Storage Setup
--- Run this script in your Supabase Dashboard -> SQL Editor.
+-- Aurelia Restaurant — Complete Supabase Schema, RLS Policies & Storage Setup
+-- Safe to re-run (idempotent) in Supabase Dashboard -> SQL Editor.
 -- =============================================================================
 
 create extension if not exists "pgcrypto";
 
--- -----------------------------------------------------------------------------
--- 1. MENU ITEMS TABLE
--- -----------------------------------------------------------------------------
-create table if not exists public.menu_items (
-  id uuid primary key default gen_random_uuid(),
-  name text not null,
-  category text not null check (category in ('Breakfast', 'Appetizers', 'Mains', 'Desserts', 'Drinks')),
-  description text not null,
-  price numeric(8,2) not null check (price >= 0),
-  original_price numeric(8,2) check (original_price is null or original_price >= price),
-  badge text,
-  image_url text not null,
-  image_path text,
-  dietary_tags text[] not null default '{}',
-  pairing_note text,
-  is_special boolean not null default false,
-  is_featured_dish boolean not null default false,
-  is_available boolean not null default true,
-  sort_order integer not null default 0,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-
-create index if not exists idx_menu_items_category on public.menu_items(category);
-create index if not exists idx_menu_items_featured on public.menu_items(is_featured_dish) where is_featured_dish = true;
-
--- Auto-update updated_at trigger
+-- Helper trigger for updated_at
 create or replace function public.set_updated_at()
 returns trigger
 language plpgsql
@@ -42,12 +16,65 @@ begin
 end;
 $$;
 
+-- -----------------------------------------------------------------------------
+-- 1. CATEGORIES TABLE
+-- -----------------------------------------------------------------------------
+create table if not exists public.categories (
+  id uuid primary key default gen_random_uuid(),
+  name text not null unique,
+  slug text not null unique,
+  description text default '',
+  sort_order integer not null default 0,
+  is_active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+-- -----------------------------------------------------------------------------
+-- 2. MENU ITEMS TABLE
+-- -----------------------------------------------------------------------------
+create table if not exists public.menu_items (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  category text not null,
+  description text not null,
+  price numeric(10,2) not null check (price >= 0),
+  original_price numeric(10,2) check (original_price is null or original_price >= price),
+  badge text,
+  image_url text not null,
+  image_path text,
+  dietary_tags text[] not null default '{}',
+  pairing_note text,
+  rating numeric(2,1) not null default 4.8 check (rating between 1 and 5),
+  review_count integer not null default 0 check (review_count >= 0),
+  popularity_score integer not null default 80 check (popularity_score between 0 and 100),
+  is_special boolean not null default false,
+  is_featured_dish boolean not null default false,
+  is_bestseller boolean not null default false,
+  is_todays_special boolean not null default false,
+  seasonal_collection text,
+  is_available boolean not null default true,
+  sort_order integer not null default 0,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- Idempotent upgrades if upgrading an existing v1 menu_items table
+alter table public.menu_items drop constraint if exists menu_items_category_check;
+alter table public.menu_items add column if not exists rating numeric(2,1) not null default 4.8;
+alter table public.menu_items add column if not exists review_count integer not null default 0;
+alter table public.menu_items add column if not exists popularity_score integer not null default 80;
+alter table public.menu_items add column if not exists is_bestseller boolean not null default false;
+alter table public.menu_items add column if not exists is_todays_special boolean not null default false;
+alter table public.menu_items add column if not exists seasonal_collection text;
+
+create index if not exists idx_menu_items_category on public.menu_items(category);
+create index if not exists idx_menu_items_featured on public.menu_items(is_featured_dish) where is_featured_dish = true;
+
 drop trigger if exists trg_menu_items_updated_at on public.menu_items;
 create trigger trg_menu_items_updated_at
   before update on public.menu_items
   for each row execute function public.set_updated_at();
 
--- Ensure only one dish is marked is_featured_dish at a time
 create or replace function public.ensure_single_featured_dish()
 returns trigger
 language plpgsql
@@ -69,7 +96,73 @@ create trigger trg_single_featured_dish
   execute function public.ensure_single_featured_dish();
 
 -- -----------------------------------------------------------------------------
--- 2. RESERVATIONS TABLE
+-- 3. DISCOUNT COUPONS TABLE
+-- -----------------------------------------------------------------------------
+create table if not exists public.coupons (
+  id uuid primary key default gen_random_uuid(),
+  code text not null unique,
+  description text default '',
+  discount_type text not null check (discount_type in ('percentage', 'fixed')),
+  discount_value numeric(10,2) not null check (discount_value > 0),
+  min_order_amount numeric(10,2) not null default 0 check (min_order_amount >= 0),
+  max_discount numeric(10,2) check (max_discount is null or max_discount >= 0),
+  expires_at date,
+  usage_limit integer,
+  used_count integer not null default 0,
+  is_active boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+drop trigger if exists trg_coupons_updated_at on public.coupons;
+create trigger trg_coupons_updated_at
+  before update on public.coupons
+  for each row execute function public.set_updated_at();
+
+-- -----------------------------------------------------------------------------
+-- 4. ORDERS TABLE (Online Ordering + Razorpay + Live Tracking)
+-- -----------------------------------------------------------------------------
+create table if not exists public.orders (
+  id uuid primary key default gen_random_uuid(),
+  order_number text not null unique,
+  customer_name text not null,
+  customer_email text not null,
+  customer_phone text not null,
+  order_type text not null default 'delivery' check (order_type in ('delivery', 'pickup')),
+  delivery_address text default '',
+  delivery_city text default '',
+  delivery_pincode text default '',
+  notes text default '',
+  items jsonb not null default '[]'::jsonb,
+  subtotal numeric(10,2) not null default 0,
+  discount_amount numeric(10,2) not null default 0,
+  coupon_code text,
+  tax_amount numeric(10,2) not null default 0,
+  delivery_charge numeric(10,2) not null default 0,
+  total_amount numeric(10,2) not null default 0,
+  payment_method text not null default 'razorpay',
+  payment_status text not null default 'pending' check (payment_status in ('pending', 'paid', 'failed')),
+  razorpay_order_id text,
+  razorpay_payment_id text,
+  status text not null default 'placed' check (
+    status in ('placed', 'confirmed', 'preparing', 'out_for_delivery', 'delivered', 'cancelled')
+  ),
+  status_history jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_orders_number on public.orders(order_number);
+create index if not exists idx_orders_status on public.orders(status);
+create index if not exists idx_orders_created_at on public.orders(created_at desc);
+
+drop trigger if exists trg_orders_updated_at on public.orders;
+create trigger trg_orders_updated_at
+  before update on public.orders
+  for each row execute function public.set_updated_at();
+
+-- -----------------------------------------------------------------------------
+-- 5. RESERVATIONS TABLE
 -- -----------------------------------------------------------------------------
 create table if not exists public.reservations (
   id uuid primary key default gen_random_uuid(),
@@ -82,10 +175,15 @@ create table if not exists public.reservations (
   guests integer not null check (guests between 1 and 16),
   seating text not null default 'Main Dining',
   special_requests text default '',
+  booking_channel text not null default 'web',
+  email_sent boolean not null default false,
   status text not null default 'pending' check (status in ('pending', 'confirmed', 'completed', 'cancelled')),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.reservations add column if not exists booking_channel text not null default 'web';
+alter table public.reservations add column if not exists email_sent boolean not null default false;
 
 create index if not exists idx_reservations_date on public.reservations(reservation_date desc);
 create index if not exists idx_reservations_status on public.reservations(status);
@@ -96,7 +194,7 @@ create trigger trg_reservations_updated_at
   for each row execute function public.set_updated_at();
 
 -- -----------------------------------------------------------------------------
--- 3. NEWSLETTER SUBSCRIBERS TABLE
+-- 6. NEWSLETTER SUBSCRIBERS TABLE
 -- -----------------------------------------------------------------------------
 create table if not exists public.newsletter_subscribers (
   id uuid primary key default gen_random_uuid(),
@@ -105,13 +203,29 @@ create table if not exists public.newsletter_subscribers (
 );
 
 -- -----------------------------------------------------------------------------
--- 4. ROW LEVEL SECURITY (RLS) POLICIES
+-- 7. ROW LEVEL SECURITY (RLS) POLICIES
 -- -----------------------------------------------------------------------------
+alter table public.categories enable row level security;
 alter table public.menu_items enable row level security;
+alter table public.coupons enable row level security;
+alter table public.orders enable row level security;
 alter table public.reservations enable row level security;
 alter table public.newsletter_subscribers enable row level security;
 
--- Menu Items: Public can read available items; authenticated admins can manage all
+-- Categories
+drop policy if exists "Public can view active categories" on public.categories;
+create policy "Public can view active categories"
+  on public.categories for select
+  using (is_active = true or auth.role() = 'authenticated');
+
+drop policy if exists "Admins manage categories" on public.categories;
+create policy "Admins manage categories"
+  on public.categories for all
+  to authenticated
+  using (true)
+  with check (true);
+
+-- Menu Items
 drop policy if exists "Public can view available menu items" on public.menu_items;
 create policy "Public can view available menu items"
   on public.menu_items for select
@@ -119,70 +233,101 @@ create policy "Public can view available menu items"
 
 drop policy if exists "Admins can insert menu items" on public.menu_items;
 create policy "Admins can insert menu items"
-  on public.menu_items for insert
-  to authenticated
-  with check (true);
+  on public.menu_items for insert to authenticated with check (true);
 
 drop policy if exists "Admins can update menu items" on public.menu_items;
 create policy "Admins can update menu items"
-  on public.menu_items for update
-  to authenticated
-  using (true)
-  with check (true);
+  on public.menu_items for update to authenticated using (true) with check (true);
 
 drop policy if exists "Admins can delete menu items" on public.menu_items;
 create policy "Admins can delete menu items"
-  on public.menu_items for delete
-  to authenticated
-  using (true);
+  on public.menu_items for delete to authenticated using (true);
 
--- Reservations: Public can insert new bookings; only authenticated admins can read/update/delete
+-- Coupons (public can read active coupons for validation; admins manage all)
+drop policy if exists "Public can read active coupons" on public.coupons;
+create policy "Public can read active coupons"
+  on public.coupons for select
+  using (is_active = true or auth.role() = 'authenticated');
+
+drop policy if exists "Admins manage coupons" on public.coupons;
+create policy "Admins manage coupons"
+  on public.coupons for all to authenticated using (true) with check (true);
+
+-- Orders (server uses service_role to create/verify paid orders; admins manage all)
+drop policy if exists "Admins can view orders" on public.orders;
+create policy "Admins can view orders"
+  on public.orders for select to authenticated using (true);
+
+drop policy if exists "Admins can update orders" on public.orders;
+create policy "Admins can update orders"
+  on public.orders for update to authenticated using (true) with check (true);
+
+drop policy if exists "Admins can delete orders" on public.orders;
+create policy "Admins can delete orders"
+  on public.orders for delete to authenticated using (true);
+
+-- Reservations
 drop policy if exists "Public can create reservations" on public.reservations;
 create policy "Public can create reservations"
-  on public.reservations for insert
-  to anon, authenticated
+  on public.reservations for insert to anon, authenticated
   with check (status = 'pending');
 
 drop policy if exists "Admins can view reservations" on public.reservations;
 create policy "Admins can view reservations"
-  on public.reservations for select
-  to authenticated
-  using (true);
+  on public.reservations for select to authenticated using (true);
 
 drop policy if exists "Admins can update reservations" on public.reservations;
 create policy "Admins can update reservations"
-  on public.reservations for update
-  to authenticated
-  using (true)
-  with check (true);
+  on public.reservations for update to authenticated using (true) with check (true);
 
 drop policy if exists "Admins can delete reservations" on public.reservations;
 create policy "Admins can delete reservations"
-  on public.reservations for delete
-  to authenticated
-  using (true);
+  on public.reservations for delete to authenticated using (true);
 
--- Newsletter: Public can subscribe; only authenticated admins can read/delete
+-- Newsletter
 drop policy if exists "Public can subscribe to newsletter" on public.newsletter_subscribers;
 create policy "Public can subscribe to newsletter"
-  on public.newsletter_subscribers for insert
-  to anon, authenticated
-  with check (true);
+  on public.newsletter_subscribers for insert to anon, authenticated with check (true);
 
 drop policy if exists "Admins can view newsletter subscribers" on public.newsletter_subscribers;
 create policy "Admins can view newsletter subscribers"
-  on public.newsletter_subscribers for select
-  to authenticated
-  using (true);
+  on public.newsletter_subscribers for select to authenticated using (true);
 
 drop policy if exists "Admins can delete newsletter subscribers" on public.newsletter_subscribers;
 create policy "Admins can delete newsletter subscribers"
-  on public.newsletter_subscribers for delete
-  to authenticated
-  using (true);
+  on public.newsletter_subscribers for delete to authenticated using (true);
 
 -- -----------------------------------------------------------------------------
--- 5. SUPABASE STORAGE BUCKET & POLICIES
+-- 8. REALTIME PUBLICATION (for live order tracking updates)
+-- -----------------------------------------------------------------------------
+do $$
+begin
+  alter publication supabase_realtime add table public.orders;
+exception
+  when duplicate_object then null;
+end $$;
+
+-- -----------------------------------------------------------------------------
+-- 9. DEFAULT CATEGORIES & COUPONS SEED
+-- -----------------------------------------------------------------------------
+insert into public.categories (name, slug, description, sort_order) values
+  ('Breakfast', 'breakfast', 'Artisanal morning plates and single-origin espresso.', 1),
+  ('Lunch', 'lunch', 'Refined midday mains and seasonal bowls.', 2),
+  ('Dinner', 'dinner', 'Wood-fired signatures and tasting-menu classics.', 3),
+  ('Pizza', 'pizza', '72-hour fermented sourdough wood-oven pies.', 4),
+  ('Burger', 'burger', 'Dry-aged hearth-seared burgers on brioche.', 5),
+  ('Drinks', 'drinks', 'Smoked cocktails, cellar wines, and zero-proof pours.', 6),
+  ('Desserts', 'desserts', 'Architectural patisserie and artisanal gelato.', 7)
+on conflict (name) do nothing;
+
+insert into public.coupons (code, description, discount_type, discount_value, min_order_amount, max_discount, expires_at) values
+  ('AURELIA20', '20% off orders above ₹1,500 (up to ₹600)', 'percentage', 20, 1500, 600, '2027-12-31'),
+  ('WELCOME200', 'Flat ₹200 off your first online order above ₹900', 'fixed', 200, 900, null, '2027-12-31'),
+  ('FEAST15', '15% off weekend dining orders above ₹2,000', 'percentage', 15, 2000, 750, '2027-06-30')
+on conflict (code) do nothing;
+
+-- -----------------------------------------------------------------------------
+-- 10. STORAGE BUCKET & POLICIES
 -- -----------------------------------------------------------------------------
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
@@ -199,23 +344,16 @@ on conflict (id) do update
 
 drop policy if exists "Public can read restaurant images" on storage.objects;
 create policy "Public can read restaurant images"
-  on storage.objects for select
-  using (bucket_id = 'restaurant-images');
+  on storage.objects for select using (bucket_id = 'restaurant-images');
 
 drop policy if exists "Admins can upload restaurant images" on storage.objects;
 create policy "Admins can upload restaurant images"
-  on storage.objects for insert
-  to authenticated
-  with check (bucket_id = 'restaurant-images');
+  on storage.objects for insert to authenticated with check (bucket_id = 'restaurant-images');
 
 drop policy if exists "Admins can update restaurant images" on storage.objects;
 create policy "Admins can update restaurant images"
-  on storage.objects for update
-  to authenticated
-  using (bucket_id = 'restaurant-images');
+  on storage.objects for update to authenticated using (bucket_id = 'restaurant-images');
 
 drop policy if exists "Admins can delete restaurant images" on storage.objects;
 create policy "Admins can delete restaurant images"
-  on storage.objects for delete
-  to authenticated
-  using (bucket_id = 'restaurant-images');
+  on storage.objects for delete to authenticated using (bucket_id = 'restaurant-images');
